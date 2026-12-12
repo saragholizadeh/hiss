@@ -1,53 +1,62 @@
 # 🐈‍⬛ Hiss
 
-**A pixel cat that keeps you watching (and learning) while Claude codes.**
+**A little pixel cat that keeps you awake while AI writes your code.**
 
-AI writes code fast. You wait, you get bored, you open your phone. When you come back, the code works, but you learned nothing.
+You ask Claude for something. It works for a minute. You get bored and pick up your phone.
+When you come back, the code is done, it works, and you have no idea what happened.
 
-Hiss is a small, rude cat that sits above your prompt in [Claude Code](https://claude.com/claude-code). It watches what Claude does, teases you a bit, and points at the ONE thing worth knowing, so you stay with your code.
+Hiss sits above your prompt in [Claude Code](https://claude.com/claude-code) and watches with you.
+It points at the one thing worth knowing, and it roasts you a little when you stop paying attention.
 
 ```
  ▄▀▄▄▄▄▄▀▄
- █ o   o █   hiss › Claude added `await` here so login waits for the server.
- █   ω   █          Without it, you'd log in before the password check. Classic.
+ █ o   o █   hiss › Claude added `await` here, so login waits for the server.
+ █   ω   █          Without it, users get in before the password check. Fun times in prod.
   ▀▀▀▀▀▀▀
 ```
 
-## What it does
+## What Hiss does
 
-- **Reacts to Claude:** comments when Claude edits a file, reads code or runs a command.
-- **Smart lines:** a small model (Haiku) explains the one interesting thing in a change, in simple words.
-- **Talk to it:** `/hiss what did Claude just change?` The answer is only for you, not added to Claude's conversation.
-- **Catches your bad habits:**
-  - approving a permission prompt in under 1.5 seconds 😾
-  - saying "yes / ok / continue" 3 times in a row
-  - leaving Claude waiting while you scroll
-- **Praises you** when you say no to Claude or ask "why?".
-- **Welcome back** message after a break.
+- 👀 **Watches Claude with you.** It comments when Claude edits a file, reads code or runs a command.
+- 🧠 **Explains one thing.** A small, fast model (Haiku) picks the most interesting part of a change and explains it in simple words.
+- 💬 **Talks back.** Type `/hiss what did Claude just change?` and it answers. Only you see the answer, so it doesn't fill up Claude's memory.
+- 😾 **Catches your bad habits:**
+  - You approve Claude's changes in under 1.5 seconds ("Somewhere, a postmortem is writing itself.")
+  - You say "yes", "ok", "continue" 3 times in a row ("You're training your replacement, and doing a great job.")
+  - You leave Claude waiting while you scroll
+- 🎉 **Is proud of you** when you say no to Claude or ask "why?"
+- 👋 **Says welcome back** after a break, so you remember where you were.
 
 ## Install
 
-At the prompt of a Claude Code terminal session:
+In Claude Code, type:
 
 ```
 /plugin install hiss --marketplace saragholizadeh/hiss
 ```
 
-Answer `y` to add the marketplace, then choose a scope.
+Press `y` to add the marketplace, then pick where to install it. That's it. The cat shows up above your prompt.
 
 ## Settings
 
-Open `/config` and find **hiss**:
+Type `/config` and look for **hiss**:
 
-| Setting | Values | What it does |
+| Setting | Choices | What it changes |
 |---|---|---|
-| Attitude | `chill`, `sassy` (default), `savage` | How mean the cat is |
-| Smart lines | on (default) / off | Haiku explanations. Uses a little of your Claude usage |
+| Attitude | `chill`, `sassy` (default), `savage` | How mean the cat is. Chill is kind. Savage has dark humor about prod outages and AI taking your job. |
+| Smart lines | on (default) / off | The Haiku explanations. They use a little of your Claude usage. |
 
-## Privacy
+## Is it safe?
 
-Hiss only sees what happens inside Claude Code (no mouse, no screen). Before a change is sent to Haiku, secrets like API keys are masked.
+- Hiss only sees what happens inside Claude Code. No mouse, no screen, no other apps.
+- Before a change goes to Haiku, secrets like API keys are hidden.
+- It never blocks Claude or asks you to do anything. You can ignore it (it will notice, though).
+
+## Why I made this
+
+AI makes us fast, but it also makes it easy to stop paying attention and stop learning.
+I wanted something small and funny that keeps me with my code. Maybe it helps you too.
 
 ## License
 
-MIT
+MIT. Do what you want with it. The cat doesn't care. (It does.)

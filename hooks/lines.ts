@@ -109,7 +109,55 @@ const savage: Bank = {
   welcomeBack: ["Back already? Your feed must have run out.", "Oh, the human returns. Claude didn't miss you. I did. A bit."],
 }
 
-const banks: Record<Attitude, Bank> = { chill, sassy, savage }
+// Dark humor: about developer life (AI taking jobs, prod fires, legacy code), never about real harm.
+// Chill mode stays friendly, so only sassy and savage get these.
+const darkSassy: Partial<Bank> = {
+  hello: ["Welcome back. Nobody who wrote this codebase before you is still here."],
+  start: ["Every prompt you send trains your replacement. Anyway, eyes here.", "Watch now. Later you'll want to know who to blame."],
+  edit: ["{file} is changing. Somewhere, a production server just felt a chill.", "RIP old {file}. It never had tests, and now it never will."],
+  bash: ["`{cmd}`. Famous last words of many servers. Watch closely."],
+  read: ["Claude is reading {file}. The comments in there were written by people long gone."],
+  done: ["Done. It works on Claude's machine. Yours? We'll find out Friday at 5pm.", "Finished. If it breaks in prod, remember who clicked accept."],
+  longDone: ["That took so long, the AI replacing you got a promotion."],
+  rubberStamp: ["Approved in 1 second. This is how outage reports start."],
+  slowApprove: ["Claude waited so long it started a family. Ok, a branch."],
+  yesStreak: ["{n} yeses. You're training your replacement, and doing a great job."],
+  pushback: ["You said no. The robots will remember this. Respect."],
+  welcomeBack: ["You're back. The bugs didn't fix themselves. They multiplied."],
+}
+
+const darkSavage: Partial<Bank> = {
+  hello: ["Another day, another chance for AI to prove it doesn't need you."],
+  start: ["Watch closely. One day a recruiter will ask what YOU did here."],
+  edit: [
+    "{file} is being rewritten. The last author's ghost is crying in git blame.",
+    "Claude edits {file}. Your job security edits itself too. Downwards.",
+  ],
+  bash: ["`{cmd}`. If this deletes prod, I'm telling everyone it was you."],
+  read: ["Claude reads {file}. Archaeologists call this 'excavating legacy code'."],
+  done: [
+    "Done. Claude gets credit for the feature. You get your name on the incident.",
+    "Finished. Ship it on a Friday. What could possibly go wrong?",
+  ],
+  longDone: ["That took so long, your skills quietly expired."],
+  rubberStamp: ["Approved without reading. Somewhere, a postmortem is writing itself."],
+  slowApprove: ["You left Claude waiting alone. This is how Skynet starts."],
+  yesStreak: [
+    "{n} yeses. Congratulations, your replacement has finished training.",
+    "{n} in a row. When the AI takes your job, it'll say you agreed.",
+  ],
+  pushback: ["You said no to the machine. Put it on your CV: 'once disagreed with an AI'."],
+  welcomeBack: ["Back? Too late. The AI already merged your job into main."],
+}
+
+// Adds the extra lines to a bank, moment by moment.
+function withDark(bank: Bank, dark: Partial<Bank>): Bank {
+  const out = { ...bank }
+  for (const moment of Object.keys(dark) as Moment[]) out[moment] = [...bank[moment], ...(dark[moment] ?? [])]
+  return out
+}
+
+const banks: Record<Attitude, Bank> = { chill, sassy: withDark(sassy, darkSassy), savage: withDark(savage, darkSavage) }
 
 // Pick a random line for this moment, then fill in the file or command.
 export function pickLine(attitude: Attitude, moment: Moment, fill: { file?: string; cmd?: string; n?: number } = {}): string {

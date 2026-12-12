@@ -12,8 +12,8 @@ const MAX_LINE_CHARS = 280
 
 const tone: Record<Attitude, string> = {
   chill: 'kind and encouraging, like a friendly coworker',
-  sassy: 'teasing and playful, a bit sarcastic',
-  savage: 'roasting the developer’s habits (never insulting them as a person)',
+  sassy: 'teasing and playful, a bit sarcastic, with dark developer humor (prod outages, legacy code, AI taking jobs), never about real harm to people',
+  savage: 'roasting the developer’s habits (never insulting them as a person), with dark developer humor (prod outages, legacy code, AI taking jobs), never about real harm to people',
 }
 
 export function systemPrompt(attitude: Attitude): string {
