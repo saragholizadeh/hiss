@@ -400,6 +400,11 @@ export const register: Register = (on, options) => {
 
     const { Box, Text } = $.ui.resolve(e)
     const rows = catRows(state.mood)
+    // The band shows about as many text rows as the cat is tall. Fit the line to that space,
+    // keeping only full sentences, so the text is never cut in the middle.
+    const bubbleWidth = Math.max(20, e.props.bodyColumns - 13)
+    const room = (bubbleWidth - 8) * rows.length
+    const line = cleanLine(state.line, room)
 
     return (
       <Box flexDirection="row">
@@ -411,10 +416,10 @@ export const register: Register = (on, options) => {
           ))}
         </Box>
         {/* The bubble takes the rest of the width (the cat is 11 columns) and wraps long text. */}
-        <Box flexDirection="column" justifyContent="center" paddingLeft={1} width={Math.max(20, e.props.bodyColumns - 13)}>
+        <Box flexDirection="column" justifyContent="center" paddingLeft={1} width={bubbleWidth}>
           <Text wrap="wrap">
             <Text dimColor>hiss › </Text>
-            {state.line}
+            {line}
           </Text>
         </Box>
       </Box>
