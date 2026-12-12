@@ -16,6 +16,10 @@ export type Moment =
   | 'welcomeBack'
   // The bet game: you placed a bet, won, lost, Claude edited nothing, or you didn't bet (a tease).
   | 'betPlaced' | 'betWin' | 'betLose' | 'betNoEdit' | 'betInvite'
+  // You bet on tests, but Claude ran none.
+  | 'betNoTests'
+  // First session of a new week: a hint to check last week's report.
+  | 'newWeek'
 
 type Bank = Record<Moment, string[]>
 
@@ -36,7 +40,9 @@ const chill: Bank = {
   betWin: ["Yes! {bet} it was. You know your codebase. Record: {score}", "Correct, {bet}! Nice thinking. Record: {score}"],
   betLose: ["Close! You said {bet}, Claude picked {actual}. Record: {score}", "Not this time: {actual}, not {bet}. Worth a look why. Record: {score}"],
   betNoEdit: ["Claude didn't change any file, so no winner this time."],
-  betInvite: ["Tip: add #bet <file> to your message and guess which file Claude changes first."],
+  betInvite: ["Tip: add #bet <file>, #bet pass or #bet 3 to your message and guess what Claude will do."],
+  betNoTests: ["You bet on the tests, but Claude didn't run any. No winner."],
+  newWeek: ["New week! Type /hiss last week to see how last week went."],
 }
 
 const sassy: Bank = {
@@ -82,6 +88,8 @@ const sassy: Bank = {
   betLose: ["You said {bet}. Claude went for {actual}. Do you even live here? Record: {score}", "{actual}, not {bet}. Maybe read your own code sometime. Record: {score}"],
   betNoEdit: ["No files changed. Bet's off. Even the AI gave up.", "Claude touched nothing. Your bet dies a quiet, meaningless death."],
   betInvite: ["No bet? Scared of being wrong? Add #bet <file> next time.", "Psst. #bet <file> at the end of your message. If you dare."],
+  betNoTests: ["You bet on tests. Claude ran none. Just like your team, honestly."],
+  newWeek: ["New week. Type /hiss last week to see last week's crimes."],
 }
 
 const savage: Bank = {
@@ -124,6 +132,8 @@ const savage: Bank = {
   betLose: ["{actual}, not {bet}. Your codebase is a stranger to you. Record: {score}", "You bet {bet}. Claude chose {actual}. The AI knows your code better. Again. Record: {score}"],
   betNoEdit: ["No edits. Your bet died alone, like your side projects.", "Claude changed nothing. Bet's off. Mercy, this time."],
   betInvite: ["No bet? Right, guessing would need knowing your own code.", "Add #bet <file>. Or keep pretending you know where the bug is."],
+  betNoTests: ["No tests ran. Your bet and your test coverage: both zero."],
+  newWeek: ["New week, same habits? /hiss last week. Brace yourself."],
 }
 
 // Dark humor: about developer life (AI taking jobs, prod fires, legacy code), never about real harm.

@@ -9,7 +9,8 @@ import { catRows } from './cat'
 import { pickLine, type Attitude, type Moment } from './lines'
 import { cleanLine, describeEdit, systemPrompt, type Change } from './smart'
 import { chatPrompt, chatSystem } from './chat'
-import { asScore, isWin, scoreText, takeBet } from './bet'
+import { asScore, describeBets, filesText, isTestCommand, isWin, scoreText, takeBets, type Bets } from './bet'
+import { asWeek, lastWeekKey, plainVerdict, weekKey, weekPrompt, weekSystem, weekTable, type WeekField } from './week'
 
 // The cat's state lives in $.state, so it survives a reload of the mod.
 const cat = atom({ plugin: 'hiss', key: 'cat' } as const, { mood: 'sleepy', line: '' } as CatState)
@@ -28,7 +29,7 @@ const BREAK_MS = 10 * 60_000
 const YES_LIMIT = 3
 // At most one smart (Haiku) line every 20 seconds, to keep it cheap and calm.
 const SMART_GAP_MS = 20_000
-// After a smart line, the "done" line waits this long, so you have time to read it.
+// After a smart line (or a bet result), the "done" line waits this long, so you have time to read it.
 const SMART_READ_MS = 20_000
 // When you don't bet, the cat invites you to, about 1 time in 4.
 const BET_INVITE_CHANCE = 0.25
@@ -50,6 +51,30 @@ function say($: EngineInterface, attitude: Attitude, mood: Mood, moment: Moment,
   return update($, cat, () => ({ mood, line: pickLine(attitude, moment, fill) }))
 }
 
+// Shows a line with a face (used for results that should stay on screen).
+function showLine($: EngineInterface, mood: Mood, line: string) {
+  return update($, cat, () => ({ mood, line }))
+}
+
+// Adds to this week's counters (kept across sessions, one record per week).
+async function bump($: EngineInterface, field: WeekField, by = 1) {
+  const key = `week:${weekKey(await $.clock.now())}`
+  const stats = asWeek(await $.store.get(key))
+  stats[field] += by
+  await $.store.set(key, stats)
+}
+
+// Records one bet result (all-time score + this week) and returns the cat's line about it.
+async function settleBet($: EngineInterface, attitude: Attitude, isRight: boolean, bet: string, actual: string) {
+  const score = asScore(await $.store.get('score'))
+  score.total += 1
+  if (isRight) score.wins += 1
+  await $.store.set('score', score)
+  await bump($, 'betsTotal')
+  if (isRight) await bump($, 'betsWon')
+  return pickLine(attitude, isRight ? 'betWin' : 'betLose', { bet, actual, score: scoreText(score) })
+}
+
 export const register: Register = (on, options) => {
   const attitude = (options.attitude as Attitude) ?? 'sassy'
   const isSmart = options.smart !== false
@@ -69,16 +94,34 @@ export const register: Register = (on, options) => {
   let turnNumber = 0
   // The last few things Claude did, so the cat can answer /hiss questions.
   let recent: string[] = []
-  // The bet game: your guess for this turn (null = no bet), and whether it's already decided.
-  let bet: string | null = null
-  let isBetSettled = false
   const remember = (what: string) => {
     recent = [...recent, what].slice(-10)
+  }
+  // The bet game, for this turn: your bets, which ones are decided, and the files Claude edited.
+  let bets: Bets | null = null
+  let isFileSettled = false
+  let isTestsSettled = false
+  let editedFiles = new Set<string>()
+  // Keeps a result on screen for a while (no other line or smart line right after it).
+  const holdLine = (now: number) => {
+    lastTalkAt = lastSmartAt = smartShownAt = now
   }
 
   on('session.start', async ($, e, next) => {
     await say($, attitude, 'sleepy', 'hello')
-    await $.command.register({ name: 'hiss', description: 'Talk to the cat: ask about what Claude is doing' })
+    await $.command.register({
+      name: 'hiss',
+      description: 'Talk to the cat, or "/hiss week" for your weekly report',
+      argumentHint: '<question> | week | last week',
+    })
+
+    // First session of a new week: point at last week's report.
+    const thisWeek = weekKey(await $.clock.now())
+    const seenWeek = await $.store.get('lastWeekSeen')
+    if (seenWeek !== thisWeek) {
+      await $.store.set('lastWeekSeen', thisWeek)
+      if (seenWeek) await say($, attitude, 'smug', 'newWeek')
+    }
 
     // Every 2 seconds: if a change is waiting, ask Haiku about it.
     // This runs on a timer so Claude never has to wait for the cat.
@@ -95,7 +138,7 @@ export const register: Register = (on, options) => {
             model: 'haiku',
             system: systemPrompt(attitude),
             prompt,
-            maxTokens: 120,
+            maxTokens: 300,
             effort: 'low',
             timeoutMs: 10_000,
           })
@@ -105,6 +148,7 @@ export const register: Register = (on, options) => {
             if (line) {
               await update($, cat, () => ({ mood: 'watching', line }))
               smartShownAt = lastTalkAt = await $.clock.now()
+              await bump($, 'smartLines')
             }
           }
         } finally {
@@ -116,33 +160,38 @@ export const register: Register = (on, options) => {
   })
 
   // You sent a prompt: the cat wakes up.
-  // The first matching rule wins: yes-streak, then pushback, then welcome back.
+  // The first matching rule wins: bets, yes-streak, pushback, welcome back.
   on('prompt.submit', async ($, e, next) => {
     const now = await $.clock.now()
-    // Take "#bet <file>" out of the message first, so Claude doesn't see your guess.
-    const taken = takeBet(e.text ?? '')
+    // Take the "#bet ..." words out of the message first, so Claude doesn't see your guesses.
+    const taken = takeBets(e.text ?? '')
     const text = taken.text
-    bet = taken.bet
-    isBetSettled = false
+    bets = taken.bets
+    isFileSettled = isTestsSettled = false
+    editedFiles = new Set()
     const wasOnBreak = lastTurnEndedAt > 0 && now - lastTurnEndedAt > BREAK_MS
     turnStartedAt = lastTalkAt = now
     turnNumber += 1
     pending = null
+    await bump($, 'turns')
+    if (wasOnBreak) await bump($, 'breaks')
 
-    if (bet) {
+    if (bets) {
       yesStreak = 0 // betting means you're thinking, so the yes-streak resets
-      await say($, attitude, 'watching', 'betPlaced', { bet })
+      await say($, attitude, 'watching', 'betPlaced', { bet: describeBets(bets) })
       return next({ ...e, text })
     }
 
     if (AGREE.test(text)) {
       yesStreak += 1
       if (yesStreak % YES_LIMIT === 0) {
+        await bump($, 'yesStreaks')
         await say($, attitude, 'angry', 'yesStreak', { n: yesStreak })
         return next(e)
       }
     } else if (PUSHBACK.test(text)) {
       yesStreak = 0
+      await bump($, 'pushbacks')
       await say($, attitude, 'surprised', 'pushback')
       return next(e)
     } else {
@@ -174,24 +223,21 @@ export const register: Register = (on, options) => {
     const tool = String(e.tool)
     const input = e as { file_path?: string; notebook_path?: string; path?: string; command?: string }
     const file = shortName(input.file_path ?? input.notebook_path ?? input.path ?? '')
+    const isEdit = EDIT_TOOLS.includes(tool)
 
-    if (EDIT_TOOLS.includes(tool)) remember(`Edited ${file}`)
-    else if (tool === 'Bash' && input.command) remember(`Ran command: ${input.command.slice(0, 120)}`)
+    if (isEdit) {
+      remember(`Edited ${file}`)
+      editedFiles.add(input.file_path ?? input.notebook_path ?? file)
+      await bump($, 'edits')
+    } else if (tool === 'Bash' && input.command) remember(`Ran command: ${input.command.slice(0, 120)}`)
     else if (READ_TOOLS.includes(tool) && file) remember(`Read ${file}`)
 
-    // The bet game: the first file Claude edits decides your bet.
-    if (bet && !isBetSettled && EDIT_TOOLS.includes(tool) && file) {
-      isBetSettled = true
-      const isRight = isWin(bet, file)
-      const score = asScore(await $.store.get('score'))
-      score.total += 1
-      if (isRight) score.wins += 1
-      await $.store.set('score', score)
-
-      const fill = { bet, actual: file, score: scoreText(score) }
-      await say($, attitude, isRight ? 'surprised' : 'smug', isRight ? 'betWin' : 'betLose', fill)
-      // Keep the result on screen for a while: no other line or smart line right after it.
-      lastTalkAt = lastSmartAt = smartShownAt = now
+    // File bet: the first file Claude edits decides it.
+    if (bets?.file && !isFileSettled && isEdit && file) {
+      isFileSettled = true
+      const isRight = isWin(bets.file, file)
+      await showLine($, isRight ? 'surprised' : 'smug', await settleBet($, attitude, isRight, bets.file, file))
+      holdLine(await $.clock.now())
       return next(e)
     }
 
@@ -205,8 +251,7 @@ export const register: Register = (on, options) => {
     }
 
     if (now - lastTalkAt > QUIET_MS) {
-
-      if (EDIT_TOOLS.includes(tool)) {
+      if (isEdit) {
         await say($, attitude, 'watching', 'edit', { file })
         lastTalkAt = now
       } else if (tool === 'Bash' && input.command) {
@@ -230,43 +275,101 @@ export const register: Register = (on, options) => {
 
       if (saidNo) {
         yesStreak = 0
+        await bump($, 'pushbacks')
         await say($, attitude, 'surprised', 'pushback')
       } else {
         yesStreak += 1
-        if (waited < RUBBER_STAMP_MS) await say($, attitude, 'angry', 'rubberStamp')
-        else if (waited > AWAY_MS) await say($, attitude, 'sleepy', 'slowApprove')
-        else if (yesStreak % YES_LIMIT === 0) await say($, attitude, 'angry', 'yesStreak', { n: yesStreak })
+        await bump($, 'approvals')
+        if (waited < RUBBER_STAMP_MS) {
+          await bump($, 'rubberStamps')
+          await say($, attitude, 'angry', 'rubberStamp')
+        } else if (waited > AWAY_MS) await say($, attitude, 'sleepy', 'slowApprove')
+        else if (yesStreak % YES_LIMIT === 0) {
+          await bump($, 'yesStreaks')
+          await say($, attitude, 'angry', 'yesStreak', { n: yesStreak })
+        }
       }
+    }
+
+    // Tests bet: the first test command Claude runs decides it. A failing command is an error result.
+    if (bets?.tests && !isTestsSettled && tool === 'Bash' && input.command && isTestCommand(input.command)) {
+      isTestsSettled = true
+      const passed = ran.deny === undefined && ran.isError !== true
+      const isRight = (bets.tests === 'pass') === passed
+      const line = await settleBet($, attitude, isRight, `tests ${bets.tests}`, passed ? 'tests pass' : 'tests fail')
+      await showLine($, isRight ? 'surprised' : 'smug', line)
+      holdLine(await $.clock.now())
     }
     return ran
   })
 
-  // Claude finished: the cat judges you a little.
+  // Claude finished: settle what's left of the bets, or judge you a little.
   on('turn.complete', async ($, e, next) => {
     const now = await $.clock.now()
     const took = now - turnStartedAt
     lastTurnEndedAt = now
-    // You bet, but Claude never edited a file.
-    if (bet && !isBetSettled) {
-      isBetSettled = true
-      await say($, attitude, 'sleepy', 'betNoEdit')
-      return next(e)
+
+    if (bets) {
+      const lines: string[] = []
+      let isAnyWin = false
+      if (bets.file && !isFileSettled) lines.push(pickLine(attitude, 'betNoEdit'))
+      if (bets.tests && !isTestsSettled) lines.push(pickLine(attitude, 'betNoTests'))
+      if (bets.count !== undefined) {
+        const isRight = editedFiles.size === bets.count
+        isAnyWin ||= isRight
+        lines.push(await settleBet($, attitude, isRight, filesText(bets.count), filesText(editedFiles.size)))
+      }
+      bets = null
+      if (lines.length) {
+        await showLine($, isAnyWin ? 'surprised' : 'smug', lines.join('  '))
+        holdLine(await $.clock.now())
+        return next(e)
+      }
     }
+
     // A smart line (or a bet result) just appeared: keep it on screen so you can read it.
     if (now - smartShownAt < SMART_READ_MS) return next(e)
     await say($, attitude, took > LONG_TURN_MS ? 'angry' : 'smug', took > LONG_TURN_MS ? 'longDone' : 'done')
     return next(e)
   })
 
-  // /hiss <message>: you talk to the cat, it answers in its bubble and in the chat.
+  // /hiss <message>: you talk to the cat. /hiss week (or last week): your weekly report.
   // The answer is shown to you only: it does not go into Claude's conversation.
   on('command.run', { command: 'hiss' }, async ($, e) => {
     const question = e.args.trim()
     if (!question) {
-      await update($, cat, () => ({ mood: 'smug', line: 'Talk to me: /hiss what did Claude just do?' }))
-      return { text: 'Try: /hiss what did Claude just change?', isTextDisplayOnly: true as const }
+      await update($, cat, () => ({ mood: 'smug', line: 'Talk to me: /hiss what did Claude just do? Or: /hiss week' }))
+      return { text: 'Try: /hiss what did Claude just change?  or  /hiss week', isTextDisplayOnly: true as const }
     }
 
+    // Weekly report.
+    const weekAsk = /^(this\s+)?(week|summary|report)$|^last\s+week$/i.exec(question)
+    if (weekAsk) {
+      const now = await $.clock.now()
+      const key = /^last/i.test(question) ? lastWeekKey(now) : weekKey(now)
+      const stats = asWeek(await $.store.get(`week:${key}`))
+      await update($, cat, () => ({ mood: 'watching', line: 'Counting your sins...' }))
+
+      let verdict = plainVerdict(stats)
+      if (isSmart && stats.turns > 0) {
+        const reply = await $.model.complete({
+          model: 'haiku',
+          system: weekSystem(attitude),
+          prompt: weekPrompt(stats),
+          maxTokens: 400,
+          effort: 'low',
+          timeoutMs: 15_000,
+        })
+        if (reply.isAnswered && cleanLine(reply.text, 400)) verdict = cleanLine(reply.text, 400)
+      }
+
+      await update($, cat, () => ({ mood: 'smug', line: verdict }))
+      lastTalkAt = smartShownAt = await $.clock.now()
+      return { text: `${weekTable(key, stats)}\n\nhiss › ${verdict}`, isTextDisplayOnly: true as const }
+    }
+
+    // A question for the cat.
+    await bump($, 'questions')
     await update($, cat, () => ({ mood: 'watching', line: 'Hmm, let me think...' }))
     const messages = await $.session.messages()
     const prompt = await $.session.redact(chatPrompt(question, recent, messages))
@@ -274,7 +377,7 @@ export const register: Register = (on, options) => {
       model: 'haiku',
       system: chatSystem(attitude),
       prompt,
-      maxTokens: 250,
+      maxTokens: 400,
       effort: 'low',
       timeoutMs: 15_000,
     })

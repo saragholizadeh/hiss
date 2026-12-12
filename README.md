@@ -29,17 +29,27 @@ It points at the one thing worth knowing, and it roasts you a little when you st
 
 ## 🎲 The bet game
 
-Before Claude starts, guess which file it will change first. Add `#bet` and a file name to your message:
+Before Claude starts, guess what it will do. Add one or more bets to your message:
+
+| Bet | You guess that... |
+|---|---|
+| `#bet auth.ts` | Claude changes this file first |
+| `#bet pass` / `#bet fail` | the tests Claude runs will pass / fail |
+| `#bet 3` | Claude changes exactly 3 files |
 
 ```
-fix the login bug #bet auth.ts
+fix the login bug #bet auth.ts #bet pass
 ```
 
-- Hiss removes `#bet auth.ts` before Claude reads your message, so your guess doesn't help Claude. Fair game.
-- When Claude edits its first file, the cat tells you if you were right, and keeps your record across sessions.
-- Part of the name is enough: `#bet login` matches `login.ts`.
+- Hiss removes your bets before Claude reads your message, so your guess doesn't help Claude. Fair game.
+- The cat tells you if you were right, and keeps your record across sessions.
+- Part of a file name is enough: `#bet login` matches `login.ts`.
 
 Why? Guessing makes you think about your own code: "where does this bug live?" That's the skill we lose when AI does everything.
+
+## 📊 Weekly report
+
+Type `/hiss week` (or `/hiss last week`) to see your week: messages, approvals, how many you approved without reading, pushbacks, bets won. The cat adds its honest opinion. On your first session of a new week, it reminds you to look.
 
 ## Install
 

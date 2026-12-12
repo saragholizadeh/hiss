@@ -1,15 +1,40 @@
-// The bet game: guess which file Claude will change first by adding "#bet <file>" to your message.
+// The bet game: guesses you add to your message with "#bet".
+//   #bet auth.ts   -> which file Claude changes first
+//   #bet pass      -> the tests Claude runs will pass (or "#bet fail")
+//   #bet 3         -> how many files Claude changes in this turn
+// You can use several in one message.
 
-// "#bet auth.ts" anywhere in the message. The file name is the first word after it.
-const BET = /(^|\s)#bet\s+(\S+)/i
+export type Bets = { file?: string; tests?: 'pass' | 'fail'; count?: number }
 
-// Finds the bet and removes it from the message, so Claude never sees your guess.
-export function takeBet(text: string): { bet: string | null; text: string } {
-  const match = BET.exec(text)
-  if (!match?.[2]) return { bet: null, text }
-  const bet = match[2].split('/').pop() ?? match[2] // "src/auth.ts" -> "auth.ts"
-  return { bet, text: text.replace(BET, ' ').trim() }
+const BET = /(^|\s)#bet\s+(\S+)/gi
+
+// Finds the bets and removes them from the message, so Claude never sees your guesses.
+export function takeBets(text: string): { bets: Bets | null; text: string } {
+  const bets: Bets = {}
+  let isFound = false
+
+  for (const match of text.matchAll(BET)) {
+    const word = match[2] ?? ''
+    isFound = true
+    if (/^(pass|passes|green)$/i.test(word)) bets.tests = 'pass'
+    else if (/^(fail|fails|red)$/i.test(word)) bets.tests = 'fail'
+    else if (/^\d+$/.test(word)) bets.count = Number(word)
+    else bets.file = word.split('/').pop() ?? word // "src/auth.ts" -> "auth.ts"
+  }
+
+  return { bets: isFound ? bets : null, text: text.replace(BET, '$1').trim() }
 }
+
+// "auth.ts + tests pass + 3 files": how the cat says your bets out loud.
+export function describeBets(bets: Bets): string {
+  const parts: string[] = []
+  if (bets.file) parts.push(bets.file)
+  if (bets.tests) parts.push(`tests ${bets.tests}`)
+  if (bets.count !== undefined) parts.push(filesText(bets.count))
+  return parts.join(' + ')
+}
+
+export const filesText = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`
 
 // A part of the name is enough: "login" matches "login.ts", "auth.ts" matches "auth.ts".
 export function isWin(bet: string, file: string): boolean {
@@ -19,7 +44,13 @@ export function isWin(bet: string, file: string): boolean {
   return f.includes(b) || b === fNoExt
 }
 
-// Your record, kept across sessions in the mod's store.
+// Does this shell command run tests? (npm test, pytest, vitest, go test, ...)
+const TEST_COMMAND =
+  /\b(npm|pnpm|yarn|bun)\s+(run\s+)?test\b|\b(jest|vitest|mocha|pytest|phpunit|rspec)\b|\b(go|cargo|dotnet|mix|deno)\s+test\b|\bpython3?\s+-m\s+(pytest|unittest)\b/i
+
+export const isTestCommand = (command: string) => TEST_COMMAND.test(command)
+
+// Your all-time record, kept across sessions in the mod's store.
 export type Score = { wins: number; total: number }
 
 export function asScore(value: unknown): Score {

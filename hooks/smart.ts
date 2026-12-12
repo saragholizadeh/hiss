@@ -24,7 +24,7 @@ export function systemPrompt(attitude: Attitude): string {
     'If it is a shell command, explain in simple words what it does and why the AI runs it.',
     'Name the concrete thing (the function, keyword, API or pattern) and say in plain, simple English why it matters.',
     `Tone: ${tone[attitude]}.`,
-    `Answer in 1 or 2 short sentences, at most ${MAX_LINE_CHARS - 30} characters. No greeting, no quotes, no markdown, no emojis.`,
+    `Answer in 1 or 2 short, complete sentences, at most ${MAX_LINE_CHARS - 60} characters. No greeting, no quotes, no markdown, no emojis.`,
   ].join('\n')
 }
 
@@ -53,8 +53,17 @@ export function describeEdit(tool: string, input: Record<string, unknown>): stri
   return diff.length > MAX_DIFF_CHARS ? diff.slice(0, MAX_DIFF_CHARS) + '\n[...cut]' : diff
 }
 
-// Cleans what Haiku answered: one paragraph, no quotes, not too long.
+// Cleans what Haiku answered: one paragraph, no quotes.
+// If it's too long, keep only the full sentences that fit, so the cat never stops mid-sentence.
 export function cleanLine(text: string, max = MAX_LINE_CHARS): string {
   const line = text.replace(/\s+/g, ' ').trim().replace(/^["'`]+|["'`]+$/g, '')
-  return line.length > max ? line.slice(0, max - 1) + '…' : line
+  if (line.length <= max) return line
+  const sentences = line.match(/[^.!?]+[.!?]+(\s|$)/g) ?? []
+  let kept = ''
+  for (const sentence of sentences) {
+    if ((kept + sentence).trim().length > max) break
+    kept += sentence
+  }
+  // No full sentence fits: cut at the last space instead of mid-word.
+  return kept.trim() || line.slice(0, line.lastIndexOf(' ', max - 1)) + '…'
 }
