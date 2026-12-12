@@ -14,6 +14,8 @@ export type Moment =
   | 'pushback'
   // Your first message after a long break.
   | 'welcomeBack'
+  // The bet game: you placed a bet, won, lost, Claude edited nothing, or you didn't bet (a tease).
+  | 'betPlaced' | 'betWin' | 'betLose' | 'betNoEdit' | 'betInvite'
 
 type Bank = Record<Moment, string[]>
 
@@ -30,6 +32,11 @@ const chill: Bank = {
   yesStreak: ["{n} yeses in a row. Do you agree, or just tired?", "Lots of 'ok' lately. Any opinion of your own today?"],
   pushback: ["Nice, you questioned Claude. That's how you learn.", "Good call asking. Your opinion matters here."],
   welcomeBack: ["Welcome back! Take a second to remember where we were.", "Hey, you're back. Let's ease in."],
+  betPlaced: ["Bet placed on {bet}. Let's see if you know your code.", "You think it's {bet}? Nice, let's watch."],
+  betWin: ["Yes! {bet} it was. You know your codebase. Record: {score}", "Correct, {bet}! Nice thinking. Record: {score}"],
+  betLose: ["Close! You said {bet}, Claude picked {actual}. Record: {score}", "Not this time: {actual}, not {bet}. Worth a look why. Record: {score}"],
+  betNoEdit: ["Claude didn't change any file, so no winner this time."],
+  betInvite: ["Tip: add #bet <file> to your message and guess which file Claude changes first."],
 }
 
 const sassy: Bank = {
@@ -70,6 +77,11 @@ const sassy: Bank = {
   ],
   pushback: ["Wait, you said NO to Claude? I'm so proud.", "Finally, an opinion! Look at you, being a senior."],
   welcomeBack: ["Oh, you're back. Pretend you remember what we were doing.", "Look who's here. Your code missed you. A little."],
+  betPlaced: ["Bet on {bet}. Bold. Let's see.", "{bet}, huh? I've seen your guesses before. Let's watch."],
+  betWin: ["{bet}! You actually know your codebase? Who ARE you? Record: {score}", "Right on {bet}. Don't get used to it. Record: {score}"],
+  betLose: ["You said {bet}. Claude went for {actual}. Do you even live here? Record: {score}", "{actual}, not {bet}. Maybe read your own code sometime. Record: {score}"],
+  betNoEdit: ["No files changed. Bet's off. Even the AI gave up.", "Claude touched nothing. Your bet dies a quiet, meaningless death."],
+  betInvite: ["No bet? Scared of being wrong? Add #bet <file> next time.", "Psst. #bet <file> at the end of your message. If you dare."],
 }
 
 const savage: Bank = {
@@ -107,6 +119,11 @@ const savage: Bank = {
   ],
   pushback: ["You argued with Claude?! Who are you and where is the real you?", "An opinion! Write it down, it might never happen again."],
   welcomeBack: ["Back already? Your feed must have run out.", "Oh, the human returns. Claude didn't miss you. I did. A bit."],
+  betPlaced: ["Bet on {bet}. I'm already preparing my laugh.", "{bet}? Ok. I'll write your eulogy as a developer later."],
+  betWin: ["{bet}. Correct. Even a broken clock... Record: {score}", "Right on {bet}! Screenshot it, it won't happen again. Record: {score}"],
+  betLose: ["{actual}, not {bet}. Your codebase is a stranger to you. Record: {score}", "You bet {bet}. Claude chose {actual}. The AI knows your code better. Again. Record: {score}"],
+  betNoEdit: ["No edits. Your bet died alone, like your side projects.", "Claude changed nothing. Bet's off. Mercy, this time."],
+  betInvite: ["No bet? Right, guessing would need knowing your own code.", "Add #bet <file>. Or keep pretending you know where the bug is."],
 }
 
 // Dark humor: about developer life (AI taking jobs, prod fires, legacy code), never about real harm.
@@ -160,8 +177,11 @@ function withDark(bank: Bank, dark: Partial<Bank>): Bank {
 const banks: Record<Attitude, Bank> = { chill, sassy: withDark(sassy, darkSassy), savage: withDark(savage, darkSavage) }
 
 // Pick a random line for this moment, then fill in the file or command.
-export function pickLine(attitude: Attitude, moment: Moment, fill: { file?: string; cmd?: string; n?: number } = {}): string {
+export function pickLine(attitude: Attitude, moment: Moment, fill: { file?: string; cmd?: string; n?: number; bet?: string; actual?: string; score?: string } = {}): string {
   const list = banks[attitude][moment]
   const line = list[Math.floor(Math.random() * list.length)] ?? ''
   return line.replace('{file}', fill.file ?? 'a file').replace('{cmd}', fill.cmd ?? 'something').replace('{n}', String(fill.n ?? 3))
+    .replace('{bet}', fill.bet ?? '?')
+    .replace('{actual}', fill.actual ?? '?')
+    .replace('{score}', fill.score ?? '0/0')
 }

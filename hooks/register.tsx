@@ -9,6 +9,7 @@ import { catRows } from './cat'
 import { pickLine, type Attitude, type Moment } from './lines'
 import { cleanLine, describeEdit, systemPrompt, type Change } from './smart'
 import { chatPrompt, chatSystem } from './chat'
+import { asScore, isWin, scoreText, takeBet } from './bet'
 
 // The cat's state lives in $.state, so it survives a reload of the mod.
 const cat = atom({ plugin: 'hiss', key: 'cat' } as const, { mood: 'sleepy', line: '' } as CatState)
@@ -29,6 +30,8 @@ const YES_LIMIT = 3
 const SMART_GAP_MS = 20_000
 // After a smart line, the "done" line waits this long, so you have time to read it.
 const SMART_READ_MS = 20_000
+// When you don't bet, the cat invites you to, about 1 time in 4.
+const BET_INVITE_CHANCE = 0.25
 
 // Short "just do it" messages: yes, ok, continue, lgtm, 👍 ...
 const AGREE = /^\s*(y|ya|yes|yep|yeah|ok|okay|k|sure|go|go on|go ahead|continue|proceed|do it|lgtm|sounds good|perfect|great|thanks|👍)[\s.!]*$/i
@@ -66,6 +69,9 @@ export const register: Register = (on, options) => {
   let turnNumber = 0
   // The last few things Claude did, so the cat can answer /hiss questions.
   let recent: string[] = []
+  // The bet game: your guess for this turn (null = no bet), and whether it's already decided.
+  let bet: string | null = null
+  let isBetSettled = false
   const remember = (what: string) => {
     recent = [...recent, what].slice(-10)
   }
@@ -113,11 +119,21 @@ export const register: Register = (on, options) => {
   // The first matching rule wins: yes-streak, then pushback, then welcome back.
   on('prompt.submit', async ($, e, next) => {
     const now = await $.clock.now()
-    const text = e.text ?? ''
+    // Take "#bet <file>" out of the message first, so Claude doesn't see your guess.
+    const taken = takeBet(e.text ?? '')
+    const text = taken.text
+    bet = taken.bet
+    isBetSettled = false
     const wasOnBreak = lastTurnEndedAt > 0 && now - lastTurnEndedAt > BREAK_MS
     turnStartedAt = lastTalkAt = now
     turnNumber += 1
     pending = null
+
+    if (bet) {
+      yesStreak = 0 // betting means you're thinking, so the yes-streak resets
+      await say($, attitude, 'watching', 'betPlaced', { bet })
+      return next({ ...e, text })
+    }
 
     if (AGREE.test(text)) {
       yesStreak += 1
@@ -134,7 +150,9 @@ export const register: Register = (on, options) => {
       yesStreak = 0
     }
 
-    await say($, attitude, wasOnBreak ? 'smug' : 'watching', wasOnBreak ? 'welcomeBack' : 'start')
+    if (wasOnBreak) await say($, attitude, 'smug', 'welcomeBack')
+    else if (Math.random() < BET_INVITE_CHANCE) await say($, attitude, 'smug', 'betInvite')
+    else await say($, attitude, 'watching', 'start')
     return next(e)
   })
 
@@ -160,6 +178,22 @@ export const register: Register = (on, options) => {
     if (EDIT_TOOLS.includes(tool)) remember(`Edited ${file}`)
     else if (tool === 'Bash' && input.command) remember(`Ran command: ${input.command.slice(0, 120)}`)
     else if (READ_TOOLS.includes(tool) && file) remember(`Read ${file}`)
+
+    // The bet game: the first file Claude edits decides your bet.
+    if (bet && !isBetSettled && EDIT_TOOLS.includes(tool) && file) {
+      isBetSettled = true
+      const isRight = isWin(bet, file)
+      const score = asScore(await $.store.get('score'))
+      score.total += 1
+      if (isRight) score.wins += 1
+      await $.store.set('score', score)
+
+      const fill = { bet, actual: file, score: scoreText(score) }
+      await say($, attitude, isRight ? 'surprised' : 'smug', isRight ? 'betWin' : 'betLose', fill)
+      // Keep the result on screen for a while: no other line or smart line right after it.
+      lastTalkAt = lastSmartAt = smartShownAt = now
+      return next(e)
+    }
 
     // Put this change in the "to look at" slot for Haiku (the newest change wins).
     if (isSmart && now - lastSmartAt > SMART_GAP_MS) {
@@ -212,7 +246,13 @@ export const register: Register = (on, options) => {
     const now = await $.clock.now()
     const took = now - turnStartedAt
     lastTurnEndedAt = now
-    // A smart line just appeared: keep it on screen so you can read it.
+    // You bet, but Claude never edited a file.
+    if (bet && !isBetSettled) {
+      isBetSettled = true
+      await say($, attitude, 'sleepy', 'betNoEdit')
+      return next(e)
+    }
+    // A smart line (or a bet result) just appeared: keep it on screen so you can read it.
     if (now - smartShownAt < SMART_READ_MS) return next(e)
     await say($, attitude, took > LONG_TURN_MS ? 'angry' : 'smug', took > LONG_TURN_MS ? 'longDone' : 'done')
     return next(e)

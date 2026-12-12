@@ -27,6 +27,20 @@ It points at the one thing worth knowing, and it roasts you a little when you st
 - 🎉 **Is proud of you** when you say no to Claude or ask "why?"
 - 👋 **Says welcome back** after a break, so you remember where you were.
 
+## 🎲 The bet game
+
+Before Claude starts, guess which file it will change first. Add `#bet` and a file name to your message:
+
+```
+fix the login bug #bet auth.ts
+```
+
+- Hiss removes `#bet auth.ts` before Claude reads your message, so your guess doesn't help Claude. Fair game.
+- When Claude edits its first file, the cat tells you if you were right, and keeps your record across sessions.
+- Part of the name is enough: `#bet login` matches `login.ts`.
+
+Why? Guessing makes you think about your own code: "where does this bug live?" That's the skill we lose when AI does everything.
+
 ## Install
 
 In Claude Code, type:
