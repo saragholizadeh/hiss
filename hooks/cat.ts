@@ -1,3 +1,4 @@
+// 🐈‍⬛ Meet Hiss. It judges your code, your habits, and your commit messages.
 // The pixel cat, drawn with block characters. Only the eyes and mouth change per mood.
 
 import type { Mood } from '../types'

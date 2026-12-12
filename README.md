@@ -8,12 +8,9 @@ When you come back, the code is done, it works, and you have no idea what happen
 Hiss sits above your prompt in [Claude Code](https://claude.com/claude-code) and watches with you.
 It points at the one thing worth knowing, and it roasts you a little when you stop paying attention.
 
-```
- ▄▀▄▄▄▄▄▀▄
- █ o   o █   hiss › Claude added `await` here, so login waits for the server.
- █   ω   █          Without it, users get in before the password check. Fun times in prod.
-  ▀▀▀▀▀▀▀
-```
+![Hiss in action: I bet on cat.ts, Claude edited cat.ts, the cat was shocked](assets/demo.gif)
+
+*I bet that Claude would change `cat.ts`. It did. The cat was not happy about it.*
 
 ## What Hiss does
 
