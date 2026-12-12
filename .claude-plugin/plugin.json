@@ -1,0 +1,29 @@
+{
+  "name": "hiss",
+  "version": "0.1.0",
+  "description": "A pixel cat that keeps you watching (and learning) while Claude codes.",
+  "author": {
+    "name": "saragholizadeh"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "attitude": {
+      "type": "string",
+      "title": "Attitude",
+      "description": "How mean the cat is allowed to be: chill, sassy or savage.",
+      "default": "sassy",
+      "options": [
+        "chill",
+        "sassy",
+        "savage"
+      ]
+    },
+    "smart": {
+      "type": "boolean",
+      "title": "Smart lines",
+      "description": "Let a small AI model (Haiku) explain the one interesting thing in each change. Uses a little of your Claude usage.",
+      "default": true
+    }
+  }
+}
