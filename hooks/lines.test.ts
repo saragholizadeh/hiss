@@ -5,7 +5,7 @@ import { addRoasts, banks, dropRoasts, pickLine, setTold, toldJokes, type Attitu
 // The placeholders each moment can fill in. Any other one would show up as "{file}" on screen.
 const FILLS: Record<string, string[]> = {
   edit: ['{file}'], read: ['{file}'], remove: ['{cmd}'], yesStreak: ['{n}'],
-  betPlaced: ['{bet}'], betWin: ['{bet}', '{score}'], betLose: ['{bet}', '{actual}', '{score}'],
+  waitedLong: ['{time}'], waitedShort: ['{time}'],
 }
 
 test('every joke fits in the bubble, is told once, and has only placeholders that work', () => {

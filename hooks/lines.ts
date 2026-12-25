@@ -14,16 +14,14 @@ export type Moment =
   | 'pushback'
   // Your first message after a long break.
   | 'welcomeBack'
-  // The bet game: you placed a bet, won, lost, Claude edited nothing, or you didn't bet (a tease).
-  | 'betPlaced' | 'betWin' | 'betLose' | 'betNoEdit' | 'betInvite'
-  // You bet on tests, but Claude ran none.
-  | 'betNoTests'
   // First session of a new week: a hint to check last week's report.
   | 'newWeek'
   // Claude works but nothing happens on screen: the moment people drift off.
   | 'thinking'
   // You came back to the window (short: the reminder comes after it), or you typed /hiss where.
   | 'back' | 'lost'
+  // /hiss today: Claude waited a lot for you, or only a little. {time} says how long.
+  | 'waitedLong' | 'waitedShort'
   // The joke in a notification, after "Claude is done." or "Claude needs your answer."
   | 'callDone' | 'callAnswer'
   // Claude finished with a question for you.
@@ -51,6 +49,7 @@ const chill: Bank = {
     "Claude is working. You don't have to hurry.",
     "Here we go. One step at a time.",
     "Claude starts. I'll tell you when something happens.",
+    "Which file will Claude open first? Make a guess. It's fun.",
   ],
   edit: ["Claude is changing {file}. Want to peek?", "{file} is getting some love right now."],
   read: ["Claude is reading {file}. Homework time for it.", "Reading {file}... it's learning your code."],
@@ -67,13 +66,15 @@ const chill: Bank = {
   yesStreak: ["{n} yeses in a row. Do you agree, or just tired?", "Lots of 'ok' lately. Any opinion of your own today?"],
   pushback: ["Nice, you questioned Claude. That's how you learn.", "Good call asking. Your opinion matters here."],
   welcomeBack: ["Welcome back! Take a second to remember where we were.", "Hey, you're back. Let's ease in."],
-  betPlaced: ["Bet placed on {bet}. Let's see if you know your code.", "You think it's {bet}? Nice, let's watch."],
-  betWin: ["Yes! {bet} it was. You know your codebase. Record: {score}", "Correct, {bet}! Nice thinking. Record: {score}"],
-  betLose: ["Close! You said {bet}, Claude picked {actual}. Record: {score}", "Not this time: {actual}, not {bet}. Worth a look why. Record: {score}"],
-  betNoEdit: ["Claude didn't change any file, so no winner this time."],
-  betInvite: ["Tip: add #bet <file>, #bet pass or #bet 3 to your message and guess what Claude will do."],
-  betNoTests: ["You bet on the tests, but Claude didn't run any. No winner."],
   newWeek: ["New week! Type /hiss last week to see how last week went."],
+  waitedLong: [
+    "Claude waited {time} today. That's ok. Pick one small thing and go on.",
+    "{time} of waiting. It happens. Let's start again with one small step.",
+  ],
+  waitedShort: [
+    "Only {time} of waiting today. You stayed with it. Nice.",
+    "{time} of waiting. You are really here today. Well done.",
+  ],
   thinking: [
     "Claude is thinking. Take a breath, and stay with me.",
     "Still working. Stretch a little, I'm watching it.",
@@ -81,6 +82,7 @@ const chill: Bank = {
     "A good moment to think about what you want to do next.",
     "Still working. Drink some water, I'm watching.",
     "It takes a little longer. Stay with me.",
+    "Where do you think the answer is? Let's see if Claude agrees.",
   ],
   back: ["Welcome back.", "Good to see you again."],
   lost: ["No problem, I kept your place."],
@@ -136,13 +138,22 @@ const sassy: Bank = {
   ],
   pushback: ["Wait, you said NO to Claude? I'm so proud.", "Finally, an opinion! Look at you, being a senior."],
   welcomeBack: ["Oh, you're back. Pretend you remember what we were doing.", "Look who's here. Your code missed you. A little."],
-  betPlaced: ["Bet on {bet}. Bold. Let's see.", "{bet}, huh? I've seen your guesses before. Let's watch."],
-  betWin: ["{bet}! You actually know your codebase? Who ARE you? Record: {score}", "Right on {bet}. Don't get used to it. Record: {score}"],
-  betLose: ["You said {bet}. Claude went for {actual}. Do you even live here? Record: {score}", "{actual}, not {bet}. Maybe read your own code sometime. Record: {score}"],
-  betNoEdit: ["No files changed. Nobody wins. Even the AI gave up.", "Claude touched nothing. Your bet dies a quiet, meaningless death."],
-  betInvite: ["No bet? Scared of being wrong? Add #bet <file> next time.", "Psst. #bet <file> at the end of your message. If you dare."],
-  betNoTests: ["You bet on tests. Claude ran none. Just like your team, honestly."],
   newWeek: ["New week. Type /hiss last week to see last week's crimes."],
+  waitedLong: [
+    "Claude waited {time} for you today. In that time it could have learned your job. It did.",
+    "We found the slow part of the system. It has a chair. Waiting time today: {time}.",
+    "Claude waited {time} for one human. Your users know that feeling.",
+    "{time} of waiting. The AI was ready. The human was still loading.",
+    "{time} of silence. Claude thought you got fired and nobody told it.",
+    "Claude stood around for {time} and did nothing. In other companies that's called a senior.",
+  ],
+  waitedShort: [
+    "Only {time} of waiting. Who are you, and what did you do with my human?",
+    "{time} of waiting. Suspicious. Is your phone broken?",
+    "Just {time}. You were here the whole time, so this code really is your fault.",
+    "Claude waited only {time}. Fast answers. Let's hope some of them were right.",
+    "{time} of waiting. Good. But the day isn't over, you can still ruin it.",
+  ],
   thinking: [
     "Claude is thinking. One of you should.",
     "It's very quiet. That's what prod sounded like right before the outage.",
@@ -214,13 +225,20 @@ const savage: Bank = {
   ],
   pushback: ["You argued with Claude?! Who are you and where is the real you?", "An opinion! Write it down, it might never happen again."],
   welcomeBack: ["Back already? Your feed must have run out.", "Oh, the human returns. Claude didn't miss you. I did. A bit."],
-  betPlaced: ["Bet on {bet}. I'm already preparing my laugh.", "{bet}? Ok. I'll write the goodbye speech for your career."],
-  betWin: ["{bet}. Correct. Even you get lucky sometimes. Record: {score}", "Right on {bet}! Screenshot it, it won't happen again. Record: {score}"],
-  betLose: ["{actual}, not {bet}. Your codebase is a stranger to you. Record: {score}", "You bet {bet}. Claude chose {actual}. The AI knows your code better. Again. Record: {score}"],
-  betNoEdit: ["No edits. Your bet died alone, like your side projects.", "Claude changed nothing. No winner. You were lucky."],
-  betInvite: ["No bet? Right, guessing would need knowing your own code.", "Add #bet <file>. Or keep pretending you know where the bug is."],
-  betNoTests: ["No tests ran. Your bet and your test coverage: both zero."],
   newWeek: ["New week, same habits? Type /hiss last week. It will hurt."],
+  waitedLong: [
+    "Claude waited {time} for you. Nobody else is that patient with you.",
+    "{time} without you. The project didn't notice. Read that again.",
+    "{time} of waiting. Your chair did more for this project today.",
+    "The slowest part of this project drinks coffee and gets a salary. Today: {time}.",
+    "{time}. That's how long Claude practiced working without you. It went well.",
+  ],
+  waitedShort: [
+    "Only {time} of waiting. So you were here all day, and the code still looks like this?",
+    "{time}. Almost as fast as the thing that will replace you.",
+    "Just {time}. Nothing else going on in your life today, huh?",
+    "Only {time}. Fine. Tomorrow is a new chance to disappoint me.",
+  ],
   thinking: [
     "Claude thinks. You breathe. Everybody has a role.",
     "Every second here, it learns to live without you.",
@@ -282,6 +300,10 @@ const darkSassy: Partial<Bank> = {
     "It started. Do you have a backup? Your face says no.",
     "You typed one sentence, Claude does the rest. Please don't tell your boss.",
     "Go on, Claude. The human will sit here and look important.",
+    "Which file will it open first? You don't know? It's YOUR project.",
+    "Guess how many files it will change. Wrong? I'll be kind. (I won't.)",
+    "Do you think the tests will pass? Be honest. I saw the code.",
+    "You know where the bug is? You say that like you know the code.",
   ],
   edit: [
     "{file} is on the operating table. Nobody washed their hands.",
@@ -295,6 +317,10 @@ const darkSassy: Partial<Bank> = {
     "{file} worked yesterday. Let's see about today.",
     "Goodbye, old {file}. You were bad, but we knew you.",
     "{file} is changing. Look now, or look at 3am.",
+    "Quick, what does {file} do? No looking. Your face already told me.",
+    "Claude is in {file}. Do you still know what's in there? Do you even live here?",
+    "It's {file}. You work here, yes? Then explain it to me.",
+    "You remember what {file} does? Then I need to sit down.",
   ],
   read: [
     "Claude opened {file}. Like a crime scene, but with worse variable names.",
@@ -356,30 +382,6 @@ const darkSassy: Partial<Bank> = {
     "You're back. Claude didn't notice. I did.",
     "Long break. The code didn't get better alone. Nobody is surprised.",
   ],
-  betPlaced: [
-    "{bet}? You say that like you know the code. Ok, let's see.",
-    "Your bet: {bet}. I'm not laughing yet. I'm waiting.",
-    "{bet}. I wrote it down. No crying later.",
-  ],
-  betWin: [
-    "{bet}. You were right. I need to sit down. Record: {score}",
-    "{bet}, correct. So you do read your code. At night? In secret? Record: {score}",
-  ],
-  betLose: [
-    "{actual}, not {bet}. You work here, yes? Record: {score}",
-    "You said {bet}. It was {actual}. Your own code is laughing at you. Record: {score}",
-  ],
-  betNoEdit: [
-    "No file changed. You didn't lose. It only feels like it.",
-  ],
-  betInvite: [
-    "Which file will it change? You don't know? It's YOUR project. Add #bet <file>.",
-    "Guess how many files it changes: add #bet 3. Wrong? I'll be kind. (I won't.)",
-    "Will the tests pass? Add #bet pass or #bet fail. Be honest.",
-  ],
-  betNoTests: [
-    "No tests ran. You bet on something that doesn't exist. Bold.",
-  ],
   thinking: [
     "Claude is reading what you wrote last year. It needs a moment alone.",
     "Quiet, isn't it? Your office will sound like this next year.",
@@ -397,6 +399,8 @@ const darkSassy: Partial<Bank> = {
     "Somewhere a server is dying right now. Maybe it's yours. Keep watching.",
     "Claude doesn't have a phone. That's why it will get your desk.",
     "10 seconds without a new line and you already look bored. Claude saw that.",
+    "Quick: where is the bug? I'm not laughing yet. I'm waiting.",
+    "Guess where the bug is before Claude finds it. The loser looks for a new job.",
   ],
   back: [
     "Oh, it lives.",
@@ -490,6 +494,11 @@ const darkSavage: Partial<Bank> = {
     "You can leave. Nothing here will change. That's the sad part.",
     "Stay and watch. It's the closest you'll get to good code today.",
     "Claude does your work. I do your thinking. And you?",
+    "Guess which file it opens first. Oh right, for that you'd need to know your own code.",
+    "Keep pretending you know where the bug is. Claude is already looking.",
+    "Will the tests fail? With your code that's easy money.",
+    "Guess how many files it will change. Go on, be wrong in public.",
+    "It starts. I'm already writing the goodbye speech for your career.",
   ],
   edit: [
     "{file} gets a heart transplant. Your code was the disease.",
@@ -501,6 +510,9 @@ const darkSavage: Partial<Bank> = {
     "Claude didn't ask who wrote {file}. It knows.",
     "Look at {file} now. This is what it looks like when somebody cares.",
     "{file} was your best work. That's why we need Claude.",
+    "Explain {file} to me. Take your time. I already prepared my laugh.",
+    "Do you know what {file} does? A coin knows this project better.",
+    "Claude knows {file} better than you now. How long have you worked here?",
   ],
   read: [
     "Claude read {file} and asked for a different job.",
@@ -552,25 +564,6 @@ const darkSavage: Partial<Bank> = {
     "Back? Too late. The AI already merged your job into main.",
     "You're back. And it was so productive here.",
   ],
-  betPlaced: [
-    "{bet}? That's not a bet, that's a cry for help.",
-    "You bet on {bet}. Your record is already afraid.",
-  ],
-  betWin: [
-    "{bet}. Right. Who told you? Record: {score}",
-  ],
-  betLose: [
-    "{bet}? It was {actual}. How long have you worked here? Record: {score}",
-    "{actual}. You said {bet}. A coin knows this project better. Record: {score}",
-  ],
-  betNoEdit: [
-    "No file changed. You guessed, and it did nothing. Two useless things at once.",
-  ],
-  betInvite: [
-    "It's your project, and you can't guess the file? Add #bet <file>, coward.",
-    "Add #bet fail to your message. With your code it's easy money.",
-    "Add #bet 3: you say Claude changes 3 files. Go on, be wrong in public.",
-  ],
   thinking: [
     "Claude is thinking about the code. Nobody is thinking about you.",
     "It would be faster, but it has to read your code first.",
@@ -583,6 +576,7 @@ const darkSavage: Partial<Bank> = {
     "Somewhere a junior costs half and watches the screen. Just saying.",
     "It has to understand what you did here. Nobody else could.",
     "One of you is working right now. Your boss can see which one.",
+    "You could say where the bug is before Claude does. No? Coward.",
   ],
   back: [
     "Look, it can still walk.",
@@ -686,11 +680,11 @@ export const toldJokes = () => told
 
 // These carry news, so the cat always says something. In all other moments it stays quiet when it has no fresh joke.
 const ALWAYS: Moment[] = [
-  'hello', 'rubberStamp', 'yesStreak', 'pushback', 'betPlaced', 'betWin', 'betLose', 'betNoEdit', 'betNoTests',
-  'newWeek', 'back', 'lost', 'callDone', 'callAnswer', 'remove', 'testsPass', 'testsFail',
+  'hello', 'rubberStamp', 'yesStreak', 'pushback', 'newWeek', 'waitedLong', 'waitedShort',
+  'back', 'lost', 'callDone', 'callAnswer', 'remove', 'testsPass', 'testsFail',
 ]
 
-export type Fill = { file?: string; cmd?: string; n?: number; bet?: string; actual?: string; score?: string }
+export type Fill = { file?: string; cmd?: string; n?: number; time?: string }
 
 // Pick a random line that you didn't see in the last days, then fill in the file or command. '' = nothing fresh.
 export function pickLine(attitude: Attitude, moment: Moment, fill: Fill = {}): string {
@@ -709,8 +703,7 @@ export function pickLine(attitude: Attitude, moment: Moment, fill: Fill = {}): s
   told[codeOf(line)] = clock + (count += 1)
   roasts = roasts.filter(roast => roast !== line)
   const values: Record<string, string> = {
-    file: fill.file ?? 'a file', cmd: fill.cmd ?? 'something', n: String(fill.n ?? 3),
-    bet: fill.bet ?? '?', actual: fill.actual ?? '?', score: fill.score ?? '0/0',
+    file: fill.file ?? 'a file', cmd: fill.cmd ?? 'something', n: String(fill.n ?? 3), time: fill.time ?? 'a while',
   }
   return line.replace(/\{(\w+)\}/g, (all, name: string) => values[name] ?? all)
 }

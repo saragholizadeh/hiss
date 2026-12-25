@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { testResult } from './bet'
+import { testResult } from './tests'
 
 test('the cat knows if tests passed, and says nothing when it is not sure', () => {
   // [command, did the command work, output, answer]

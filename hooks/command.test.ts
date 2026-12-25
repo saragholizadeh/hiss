@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isTestCommand } from './bet'
+import { isTestCommand } from './tests'
 import { commandMoment, commandName, isOnlyReading } from './command'
 
 test('the cat knows which commands only read', () => {

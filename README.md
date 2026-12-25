@@ -19,10 +19,10 @@ Made for developers who lose focus easily, with or without ADHD. It's a small he
   > You asked: "fix the login bug". Claude changed login.ts and auth.ts. Next: read login.ts.
 - 🌅 **It still knows tomorrow.** Open the project again and it starts with your last task.
 - 🧭 **Lost? Type `/hiss where`.** Same reminder, any time. No AI needed.
+- 📊 **It shows where your time went.** `/hiss today` tells you how long Claude waited for you.
 
 ## How it keeps you here while you wait
 
-- 🎲 **Bets.** Guess what Claude will do (see below). Waiting is easier when you want to know if you were right.
 - 🧠 **One small explanation.** When Claude changes something, a fast model (Haiku) says in simple words what is different now. These lines start with "About", like "About login.ts: ...".
 - 🔥 **It roasts your real code.** Claude opens a file? The cat finds a real thing in it, and it is not nice about it:
   > Roast of checkout.ts: The comment says "dont touch, breaks on fridays". So it's not a bug, it's a schedule.
@@ -34,30 +34,6 @@ Made for developers who lose focus easily, with or without ADHD. It's a small he
 - 😈 **It roasts you, too.** Dark jokes about your career and the prod server you are about to kill. When Claude thinks and the screen is quiet, it gets worse. You won't hear the same joke every day.
   > Claude is thinking. One of you should.
 
-## 🎲 The bet game
-
-Before Claude starts, guess what it will do. Add one or more bets to your message:
-
-| Bet | You guess that... |
-|---|---|
-| `#bet auth.ts` | Claude changes this file first |
-| `#bet pass` / `#bet fail` | the tests Claude runs will pass / fail |
-| `#bet 3` | Claude changes exactly 3 files |
-
-```
-fix the login bug #bet auth.ts #bet pass
-```
-
-- Hiss removes your bets before Claude reads your message, so your guess doesn't help Claude. Fair game.
-- The cat tells you if you were right, and keeps your record across sessions.
-- Part of a file name is enough: `#bet login` matches `login.ts`.
-
-![Hiss in action: I bet on cat.ts, Claude edited cat.ts, the cat was shocked](assets/demo.gif)
-
-*I bet that Claude would change `cat.ts`. It did. The cat was not happy about it.*
-
-Why? Guessing makes you think about your own code: "where does this bug live?" That's the skill we lose when AI does everything.
-
 ## 🎓 Teach it your project
 
 Type `/hiss learn` inside a project. The cat then makes jokes and explanations about *your* project, not only random ones.
@@ -67,9 +43,26 @@ Type `/hiss learn` inside a project. The cat then makes jokes and explanations a
 - It reads them only when you type the command. `/hiss forget` removes what it learned.
 - Changed the attitude or the README? Run `/hiss learn` again.
 
-## 📊 Weekly report
+## 📊 Where did my time go?
 
-Type `/hiss week` (or `/hiss last week`) to see your week: messages, approvals, how many you approved without reading, pushbacks, bets won. The cat adds its honest opinion. On your first session of a new week, it reminds you to look.
+Small waits feel like nothing. Together they can be hours. Type `/hiss today` to see them:
+
+```
+  Claude waited for you       37m (yesterday: 1h 11m)
+    for your answer           8m (3x, about 3m each)
+    for your next message     29m (5x, about 6m each)
+    longest wait              11m
+  Breaks (30+ min)            1 (not in the waiting time)
+
+hiss › We found the slow part of the system. It has a chair. Waiting time today: 37m.
+```
+
+- **For your answer:** Claude was stuck until you said something. This is the time you can win back.
+- **For your next message:** Claude was done. You also read and test in this time, so it's not all lost.
+- More than 30 minutes is a break, not waiting. Lunch is allowed.
+- Two sessions open at the same time? Both count, so the total can be too high.
+
+`/hiss week` (or `/hiss last week`) shows the whole week. You also see how many changes you approved without reading, how often you said no, and more. The cat adds its honest opinion. On your first session of a new week, it reminds you to look.
 
 ## Install
 
@@ -110,6 +103,7 @@ Type `/config` and look for **hiss**:
 - Notifications never show your message or your code, because other people may see your screen.
 - With smart lines on, these things go to Haiku through your Claude account: your last message (one short line), parts of changes and commands, and parts of the code files Claude opens. Check that your company allows this.
 - `/hiss roast` sends facts from git: file names and sizes, TODO notes, some counts, and your last commit messages. Only when you type it.
+- Your times and counts are saved on your computer. `/hiss today` sends nothing. `/hiss week` sends only these numbers, so Haiku can write the cat's opinion (not with smart lines off).
 - If you ask the cat a question, your recent chat goes to Haiku too, even with smart lines off.
 - Before text goes to Haiku, Hiss tries to hide secrets like API keys. It may miss some.
 - It never blocks Claude or asks you to do anything. You can ignore it (it will notice, though).

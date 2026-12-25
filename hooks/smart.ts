@@ -1,6 +1,6 @@
 // The "smart line": Haiku looks at one change Claude made and says in simple words what is different now.
 
-import { isTestCommand } from './bet'
+import { isTestCommand } from './tests'
 import { isOnlyReading } from './command'
 import { tone, type Attitude } from './lines'
 

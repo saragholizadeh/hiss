@@ -6,6 +6,8 @@ import { expect, mock, test, type Engine } from 'claude-code/testing'
 import { banks } from './lines'
 import { isQuestion, recapText, savedWork, shortAsk } from './recap'
 import { cleanLine } from './smart'
+import { dayKey } from './today'
+import { lastWeekKey } from './week'
 
 const START = Date.UTC(2026, 11, 28, 9)
 const SECOND = 1_000
@@ -26,10 +28,15 @@ function computer(on: On, options: { notify?: 'sent' | 'no-channel' | 'no-surfac
     aiSaw: [] as string[], // what was sent to Haiku
     saved: new Map(Object.entries(options.saved ?? {})), // what the cat keeps on disk
   }
-  on('store.get', (_, e) => ({ value: pc.saved.get(e.key) }))
+  // Like the real store: every save gives a value a new version, and "ifVersion" refuses to save over a newer one.
+  const versions = new Map([...pc.saved.keys()].map(key => [key, 1]))
+  on('store.get', (_, e) => ({ value: pc.saved.get(e.key), version: versions.get(e.key) ?? 0 }))
   on('store.set', (_, e) => {
+    const version = versions.get(e.key) ?? 0
+    if (e.ifVersion !== undefined && e.ifVersion !== version) return { value: { isSet: false, version } }
     pc.saved.set(e.key, e.value)
-    return { value: undefined }
+    versions.set(e.key, version + 1)
+    return { value: { isSet: true, version: version + 1 } }
   })
   on('session.root', () => ({ value: '/shop' }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -333,18 +340,6 @@ test('a change that failed is not in the reminder, and new changes reset the tes
   expect(fixed).not.toContain('Tests')
 })
 
-test('a bet result stays visible next to the reminder', async ($, on) => {
-  const pc = computer(on)
-  await open($)
-  await ask($, 'fix the footer #bet footer')
-  await moveWindow(pc, 'blurred')
-  await edit($, 'footer.css')
-  await finish($)
-  const text = await bubble($)
-  expect(text).toContain('You asked: "fix the footer".')
-  expect(text).toContain('Record: 1/1')
-})
-
 const hiss = async ($: Engine, args: string) =>
   (await $.command.run({ command: 'hiss', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })).text ?? ''
 const shell = ($: Engine, command: string) => $.tool.call({ tool: 'Bash', command, description: 'test' })
@@ -610,4 +605,99 @@ test('a short turn never gets a "that took ages" joke, even in another window', 
   await finish($, 2 * MINUTE)
   const long = await bubble($)
   expect(banks.sassy.longDone.some(j => long.includes(j))).toBe(true)
+})
+
+test('the weekly report shows how long Claude waited for you', { options: { smart: false } }, async ($, on) => {
+  const pc = computer(on)
+  await open($)
+  await ask($, 'fix the footer')
+  await $.session.state({ status: 'busy' })
+
+  // A permission prompt: 3 minutes.
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  await pc.clock.advance(3 * MINUTE)
+  await $.session.state({ status: 'busy' })
+  await pc.clock.advance(8 * MINUTE) // Claude works: nobody waits for you
+  await finish($, 11 * MINUTE)
+
+  // Claude is done: 10 minutes. A background message in between does not start the time again.
+  await pc.clock.advance(4 * MINUTE)
+  await ask($, 'background job finished', 'task-notification')
+  await finish($)
+  await pc.clock.advance(6 * MINUTE)
+  await ask($, 'now the header')
+
+  // A question in normal text: 5 minutes.
+  await finish($, 5 * SECOND, undefined, 'Which color do you want?')
+  await pc.clock.advance(5 * MINUTE)
+  await ask($, 'red')
+
+  // Lunch: a break, not waiting.
+  await finish($)
+  await pc.clock.advance(50 * MINUTE)
+  await ask($, 'now the menu')
+
+  const text = await report($)
+  expect(text).toMatch(/Claude waited for you\s+18m\n/)
+  expect(text).toMatch(/for your answer\s+8m \(2x, about 4m each\)/)
+  expect(text).toMatch(/for your next message\s+10m \(1x, about 10m each\)/)
+  expect(text).toMatch(/longest wait\s+10m/)
+  expect(text).toMatch(/Breaks \(30\+ min\)\s+1 /)
+})
+
+test('waits are compared with the week before, and scripts do not count', { options: { smart: false } }, async ($, on) => {
+  const pc = computer(on, { surfaces: [], saved: { [`week:${lastWeekKey(START)}`]: { turns: 5, answerMs: 65 * MINUTE, answers: 9 } } })
+  await open($)
+  await ask($, 'fix the footer')
+  await finish($)
+  await pc.clock.advance(5 * MINUTE)
+  await ask($, 'now the header')
+  expect(await report($)).toMatch(/Claude waited for you\s+0s \(week before: 1h 05m\)/)
+})
+
+test('/hiss today: the times of today next to yesterday, with a joke and without AI', async ($, on) => {
+  const yesterday = { day: dayKey(START - 24 * 60 * MINUTE), today: { turns: 9, nextMs: 40 * MINUTE, nexts: 8 } }
+  const pc = computer(on, { saved: { days: yesterday } })
+  const isJoke = (text: string, moment: 'waitedShort' | 'waitedLong', time: string) =>
+    banks.sassy[moment].some(joke => text.includes(joke.replace('{time}', time)))
+  await open($)
+  expect(await hiss($, 'today')).toContain('No waiting time yet today.')
+
+  // Claude is waiting right now: this time counts already.
+  await ask($, 'fix the footer')
+  await finish($)
+  await pc.clock.advance(4 * MINUTE)
+  const now = await hiss($, 'today')
+  expect(now).toMatch(/Claude waited for you\s+4m \(yesterday: 40m\)/)
+  expect(now).toMatch(/Messages to Claude\s+1\n/)
+  expect(isJoke(now, 'waitedShort', '4m')).toBe(true)
+
+  // You answer 6 minutes later. The first 4 minutes are not counted twice.
+  await pc.clock.advance(6 * MINUTE)
+  await ask($, 'now the header')
+  expect(await hiss($, 'today')).toMatch(/for your next message\s+10m \(1x/)
+
+  // Claude can't go on for 16 minutes: now the cat is not nice.
+  await finish($, 5 * SECOND, undefined, 'Which color do you want?')
+  await pc.clock.advance(16 * MINUTE)
+  await ask($, 'red')
+  const later = await hiss($, 'today')
+  expect(later).toMatch(/Claude waited for you\s+26m /)
+  expect(isJoke(later, 'waitedLong', '26m')).toBe(true)
+  expect(pc.aiCalls).toBe(0)
+})
+
+test('many things at the same moment: no waiting time gets lost', async ($, on) => {
+  const pc = computer(on)
+  await open($)
+  await ask($, 'fix the footer')
+  await $.session.state({ status: 'busy' })
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  await pc.clock.advance(3 * MINUTE)
+  // You say yes: the wait is saved while Claude changes three files.
+  await Promise.all([$.session.state({ status: 'busy' }), edit($, 'a.css'), edit($, 'b.css'), edit($, 'c.css')])
+  for (const text of [await hiss($, 'today'), await report($)]) {
+    expect(text).toMatch(/for your answer\s+3m \(1x/)
+    expect(text).toMatch(/File edits by Claude\s+3/)
+  }
 })
