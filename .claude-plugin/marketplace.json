@@ -1,5 +1,6 @@
 {
   "name": "hiss",
+  "description": "Hiss, a pixel cat that brings you back when you drift off while Claude codes.",
   "owner": { "name": "saragholizadeh" },
   "plugins": [{ "name": "hiss", "source": "./" }]
 }

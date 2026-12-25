@@ -1,7 +1,7 @@
 {
   "name": "hiss",
-  "version": "0.1.0",
-  "description": "A pixel cat that keeps you watching (and learning) while Claude codes.",
+  "version": "0.2.0",
+  "description": "Claude codes, you drift off, the cat brings you back. A pixel cat that calls you when Claude needs you and reminds you where you were.",
   "author": {
     "name": "saragholizadeh"
   },
@@ -18,6 +18,12 @@
         "sassy",
         "savage"
       ]
+    },
+    "call": {
+      "type": "boolean",
+      "title": "Call me back",
+      "description": "Send one notification when Claude is done or needs you, and you are somewhere else.",
+      "default": true
     },
     "smart": {
       "type": "boolean",

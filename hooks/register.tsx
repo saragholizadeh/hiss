@@ -1,4 +1,4 @@
-// Hiss: a pixel cat above the prompt that reacts to what Claude is doing.
+// Hiss: a pixel cat above the prompt that brings you back when you drift off.
 // Hooks listen to Claude's events and change the cat's state; the band draws that state.
 
 import { atom, read, update } from 'claude-code'
@@ -6,17 +6,22 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { CatState, Mood } from '../types'
 import { catRows } from './cat'
-import { pickLine, type Attitude, type Moment } from './lines'
+import { commandMoment, pickLine, setOwnLines, type Attitude, type Moment } from './lines'
 import { cleanLine, describeEdit, systemPrompt, type Change } from './smart'
 import { chatPrompt, chatSystem } from './chat'
-import { asScore, describeBets, filesText, isTestCommand, isWin, scoreText, takeBets, type Bets } from './bet'
+import { aboutText, collectFacts, learnSystem, parseProject, projectKey, type Project } from './project'
+import { asScore, describeBets, filesText, isTestCommand, isWin, scoreText, takeBets, testResult, type Bets } from './bet'
+import { callPerson } from './call'
+import { emptyWork, recapText, savedWork, shortAsk, shortName, workKey, type Work } from './recap'
 import { asWeek, lastWeekKey, plainVerdict, weekKey, weekPrompt, weekSystem, weekTable, type WeekField } from './week'
 
 // The cat's state lives in $.state, so it survives a reload of the mod.
 const cat = atom({ plugin: 'hiss', key: 'cat' } as const, { mood: 'sleepy', line: '' } as CatState)
 
-// The cat talks at most once every 10 seconds while tools run, so it doesn't get annoying.
+// The cat talks at most once every 10 seconds while tools run.
 const QUIET_MS = 10_000
+// Nothing happens on screen for this long: tell a joke, because now is when you would leave.
+const BORED_MS = 25_000
 // A turn longer than this counts as "long" (you probably left).
 const LONG_TURN_MS = 90_000
 // Approving a permission prompt faster than this = you didn't read it.
@@ -27,10 +32,21 @@ const AWAY_MS = 120_000
 const BREAK_MS = 10 * 60_000
 // Every this many yeses in a row, the cat complains.
 const YES_LIMIT = 3
-// At most one smart (Haiku) line every 20 seconds, to keep it cheap and calm.
+// At most one smart (Haiku) line every 20 seconds, to keep it cheap.
 const SMART_GAP_MS = 20_000
 // After a smart line (or a bet result), the "done" line waits this long, so you have time to read it.
 const SMART_READ_MS = 20_000
+// Your window was in the back longer than this = you left, so the cat says where you were.
+const LEFT_MS = 60_000
+// Your window is in front, but you do nothing: the cat waits this long before it calls you.
+const CALL_ANSWER_MS = 60_000 // Claude is stuck until you answer
+const CALL_DONE_MS = 3 * 60_000 // Claude is done (you may still be reading)
+// Back this soon after a call = the call worked.
+const COMEBACK_MS = 2 * 60_000
+// What Claude can wait for that really needs you (a menu you opened yourself does not).
+const NEEDS_YOU = ['permission prompt', 'input needed', 'sandbox request']
+// Messages that come from you: the terminal, your phone, the desktop app, or an app that doesn't say.
+const FROM_YOU = ['composer', 'bridge', 'sdk', 'unclassified']
 // When you don't bet, the cat invites you to, about 1 time in 4.
 const BET_INVITE_CHANCE = 0.25
 
@@ -41,9 +57,9 @@ const PUSHBACK = /^\s*(no|nope|wait|why|actually|hmm|don'?t|stop|instead)\b|\bwh
 
 const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit']
 const READ_TOOLS = ['Read', 'Grep', 'Glob']
+// On Windows, Claude can run commands with PowerShell instead of Bash.
+const SHELL_TOOLS = ['Bash', 'PowerShell']
 
-// "src/auth/login.ts" -> "login.ts": short names read better in a speech bubble.
-const shortName = (path: string) => path.split('/').pop() ?? path
 const shortCmd = (cmd: string) => (cmd.length > 30 ? cmd.slice(0, 30) + '…' : cmd)
 
 // Changes the face and the line in one go.
@@ -75,11 +91,94 @@ async function settleBet($: EngineInterface, attitude: Attitude, isRight: boolea
   return pickLine(attitude, isRight ? 'betWin' : 'betLose', { bet, actual, score: scoreText(score) })
 }
 
+// When the cat last talked, last asked Haiku, and last showed something you should have time to read.
+let lastTalkAt = 0
+let lastSmartAt = 0
+let smartShownAt = 0
+// Keeps a result on screen for a while (no other line or smart line right after it).
+const holdLine = (now: number) => {
+  lastTalkAt = lastSmartAt = smartShownAt = now
+}
+
+// Bringing you back: what you were doing, when you left, and when to call you.
+let attitude: Attitude = 'sassy' // how mean the cat is
+let canCall = true // the "Call me back" setting
+let work: Work = emptyWork()
+let betNews = '' // this turn's bet results, so the reminder doesn't hide them
+let leftAt = 0 // when your window went to the back (0 = you are here)
+let isIdle = true
+let hasNews = false // Claude finished something you may not have seen
+let callAt = 0 // when to call you if you give no sign (0 = no call planned)
+let calledAt = 0 // when the cat called (0 = no call, or you came back)
+let recapAt = 0 // when the reminder was shown
+let draft = '' // the prompt box when the call was planned: if it changes, you are typing
+
+// Saves your place, so the cat still knows it when you open the project again.
+const savePlace = async ($: EngineInterface) => {
+  // No screen = a script is running Claude, not you.
+  if (!work.asked || !(await $.session.surfaces()).length) return
+  await $.store.set(workKey(await $.session.root()), { ...work, at: await $.clock.now() })
+}
+
+// Shows what you asked, what changed, and one next step.
+// A joke at the end is dropped when there is no room, the reminder never is.
+const showRecap = async ($: EngineInterface, mood: Mood, hello = '', joke = '') => {
+  if (!work.asked) return
+  await showLine($, mood, [hello, recapText(work), betNews, joke].filter(Boolean).join(' '))
+  recapAt = await $.clock.now()
+  holdLine(recapAt)
+}
+
+const callNow = async ($: EngineInterface) => {
+  callAt = 0
+  if (!(await $.session.surfaces()).length) return // no screen, so nobody to call
+  const isWaiting = work.status === 'waiting'
+  const joke = pickLine(attitude, isWaiting ? 'callAnswer' : 'callDone')
+  await showRecap($, 'angry', '', joke) // it is on screen when you come back
+  const now = await $.clock.now()
+  const isSent = await callPerson($, `${isWaiting ? 'Claude needs your answer.' : 'Claude is done.'} ${joke}`)
+  if (!isSent) return
+  calledAt = now
+  await bump($, 'calls')
+}
+
+// Claude is done or needs you. In another window: call now. Else give you some time first.
+const planCall = async ($: EngineInterface, waitMs: number) => {
+  hasNews = false
+  // One call until you are back: many calls would only be noise.
+  if (!canCall || calledAt) return
+  const focus = await $.state.get({ plugin: 'engine', key: 'focus' } as const)
+  if (focus.value === 'blurred') return callNow($)
+  draft = (await $.prompt.read()).text
+  callAt = (await $.clock.now()) + waitMs
+}
+
+// You are here again: the window is in front, or you sent a message or an answer.
+const cameBack = async ($: EngineInterface) => {
+  const wasCalledAt = calledAt
+  callAt = calledAt = 0
+  if (wasCalledAt && (await $.clock.now()) - wasCalledAt < COMEBACK_MS) await bump($, 'comebacks')
+}
+
+// Is your window in the back, or in front again? Terminals that don't tell count as "in front".
+const checkWindow = async ($: EngineInterface) => {
+  const focus = await $.state.get({ plugin: 'engine', key: 'focus' } as const)
+  const now = await $.clock.now()
+  if (focus.value === 'blurred') {
+    leftAt ||= now
+    return
+  }
+  if (!leftAt) return
+  const wasGone = now - leftAt
+  leftAt = 0
+  await cameBack($)
+  if (wasGone > LEFT_MS) await showRecap($, 'smug', pickLine(attitude, 'back'))
+}
+
 export const register: Register = (on, options) => {
-  const attitude = (options.attitude as Attitude) ?? 'sassy'
+  attitude = (options.attitude as Attitude) ?? 'sassy'
   const isSmart = options.smart !== false
-  let turnStartedAt = 0
-  let lastTalkAt = 0
+  canCall = options.call !== false
   let lastTurnEndedAt = 0
   // How many times in a row you agreed with Claude without adding anything.
   let yesStreak = 0
@@ -89,11 +188,16 @@ export const register: Register = (on, options) => {
   // Smart line: the latest change waiting for Haiku, and bookkeeping so old answers are dropped.
   let pending: Change | null = null
   let isAsking = false
-  let lastSmartAt = 0
-  let smartShownAt = 0
   let turnNumber = 0
   // The last few things Claude did, so the cat can answer /hiss questions.
   let recent: string[] = []
+  // What the cat learned about this project (null until you type /hiss learn).
+  let project: Project | null = null
+  const useProject = (p: Project | null) => {
+    project = p
+    // Lines written in another attitude would sound wrong, so only the summary is kept then.
+    setOwnLines(p && p.attitude === attitude ? p.lines : {})
+  }
   const remember = (what: string) => {
     recent = [...recent, what].slice(-10)
   }
@@ -102,26 +206,47 @@ export const register: Register = (on, options) => {
   let isFileSettled = false
   let isTestsSettled = false
   let editedFiles = new Set<string>()
-  // Keeps a result on screen for a while (no other line or smart line right after it).
-  const holdLine = (now: number) => {
-    lastTalkAt = lastSmartAt = smartShownAt = now
-  }
 
   on('session.start', async ($, e, next) => {
-    await say($, attitude, 'sleepy', 'hello')
+    const root = await $.session.root()
+    useProject(((await $.store.get(projectKey(root))) as Project | undefined) ?? null)
     await $.command.register({
       name: 'hiss',
-      description: 'Talk to the cat, or "/hiss week" for your weekly report',
-      argumentHint: '<question> | week | last week',
+      description: 'Where was I? Type "/hiss where". Or ask the cat a question.',
+      argumentHint: 'where | <question> | learn | forget | week | last week',
     })
 
+    // Were you working here before? Then your last task is a better hello than a joke.
+    const now = await $.clock.now()
+    const last = savedWork(await $.store.get(workKey(root)), now)
+    if (last) work = last
+    const news = last ? [recapText(last, true)] : []
+    let joke = pickLine(attitude, 'hello')
+
     // First session of a new week: point at last week's report.
-    const thisWeek = weekKey(await $.clock.now())
+    const thisWeek = weekKey(now)
     const seenWeek = await $.store.get('lastWeekSeen')
     if (seenWeek !== thisWeek) {
       await $.store.set('lastWeekSeen', thisWeek)
-      if (seenWeek) await say($, attitude, 'smug', 'newWeek')
+      if (seenWeek) joke = pickLine(attitude, 'newWeek')
     }
+    await showLine($, last ? 'watching' : 'sleepy', [...news, joke].join(' '))
+
+    // Every 5 seconds: did you leave or come back, and is it time to call you?
+    $.clock.every(5_000, async () => {
+      await checkWindow($)
+      // Claude thinks and the screen is quiet: keep you here with a joke.
+      if (work.status === 'working' && !isIdle && !leftAt && (await $.clock.now()) - lastTalkAt > BORED_MS) {
+        await say($, attitude, 'smug', 'thinking')
+        lastTalkAt = await $.clock.now()
+      }
+      if (!callAt || (await $.clock.now()) < callAt) return
+      const { text } = await $.prompt.read()
+      if (text === draft) return callNow($)
+      // You typed something, so you are here. Look again later.
+      draft = text
+      callAt = (await $.clock.now()) + CALL_DONE_MS
+    })
 
     // Every 2 seconds: if a change is waiting, ask Haiku about it.
     // This runs on a timer so Claude never has to wait for the cat.
@@ -133,7 +258,7 @@ export const register: Register = (on, options) => {
         isAsking = true
         try {
           // Mask secrets (API keys, tokens) before the text leaves this machine.
-          const prompt = await $.session.redact(`File: ${job.file}\n\n${job.diff}`)
+          const prompt = await $.session.redact(`${aboutText(project)}File: ${job.file}\n\n${job.diff}`)
           const reply = await $.model.complete({
             model: 'haiku',
             system: systemPrompt(attitude),
@@ -143,7 +268,9 @@ export const register: Register = (on, options) => {
             timeoutMs: 10_000,
           })
           // Drop the answer if you already started a new turn: it would be about old work.
-          if (reply.isAnswered && job.turn === turnNumber) {
+          // Also drop it if the reminder is on screen: that one matters more.
+          const isRecapFresh = (await $.clock.now()) - recapAt < SMART_READ_MS
+          if (reply.isAnswered && job.turn === turnNumber && !isRecapFresh) {
             const line = cleanLine(reply.text)
             if (line) {
               await update($, cat, () => ({ mood: 'watching', line }))
@@ -162,15 +289,24 @@ export const register: Register = (on, options) => {
   // You sent a prompt: the cat wakes up.
   // The first matching rule wins: bets, yes-streak, pushback, welcome back.
   on('prompt.submit', async ($, e, next) => {
+    // Not from you (a background task, a timer): your place and your bets stay as they are.
+    if (e.isMeta || !FROM_YOU.includes(e.origin.kind)) return next(e)
     const now = await $.clock.now()
+    await cameBack($)
     // Take the "#bet ..." words out of the message first, so Claude doesn't see your guesses.
     const taken = takeBets(e.text ?? '')
     const text = taken.text
     bets = taken.bets
     isFileSettled = isTestsSettled = false
     editedFiles = new Set()
+    betNews = ''
+    // "yes" and "continue" go on with the same task. A message sent while Claude works adds to it.
+    if (AGREE.test(text) && work.asked) work = { ...work, status: 'working' }
+    // Secrets are hidden first, because your place is saved on disk.
+    else work = { asked: shortAsk(await $.session.redact(text)), files: e.turnId ? work.files : [], status: 'working' }
+    await savePlace($)
     const wasOnBreak = lastTurnEndedAt > 0 && now - lastTurnEndedAt > BREAK_MS
-    turnStartedAt = lastTalkAt = now
+    lastTalkAt = now
     turnNumber += 1
     pending = null
     await bump($, 'turns')
@@ -214,6 +350,25 @@ export const register: Register = (on, options) => {
       answeredAfterMs = now - askOpenedAt
       askOpenedAt = 0
     }
+
+    const wasWaiting = work.status === 'waiting'
+    isIdle = e.status === 'idle'
+    if (e.status === 'waiting' && NEEDS_YOU.includes(e.waitingFor ?? '')) {
+      work.status = 'waiting'
+      await planCall($, CALL_ANSWER_MS)
+    } else if (e.status === 'busy') {
+      callAt = 0
+      if (wasWaiting) {
+        work.status = 'working' // you answered
+        await cameBack($)
+      }
+    } else if (isIdle && hasNews) await planCall($, CALL_DONE_MS)
+    return next(e)
+  })
+
+  // Claude Code tells us right away when your window goes to the back or comes to the front.
+  on('state.set', { plugin: 'engine', key: 'focus' }, async ($, e, next) => {
+    await checkWindow($)
     return next(e)
   })
 
@@ -224,21 +379,43 @@ export const register: Register = (on, options) => {
     const input = e as { file_path?: string; notebook_path?: string; path?: string; command?: string }
     const file = shortName(input.file_path ?? input.notebook_path ?? input.path ?? '')
     const isEdit = EDIT_TOOLS.includes(tool)
+    const isShell = SHELL_TOOLS.includes(tool)
+    const isTest = isShell && !!input.command && isTestCommand(input.command)
+
+    // Runs the tool, then notes what really happened (you can still say no to a change).
+    let tests: 'pass' | 'fail' | undefined
+    const run = async () => {
+      const ran = await next(e)
+      const isOk = ran.deny === undefined && ran.isError !== true
+      const path = input.file_path ?? input.notebook_path
+      if (isTest && ran.deny === undefined) {
+        tests = testResult(input.command ?? '', isOk, (ran as { text?: string }).text ?? '')
+        if (tests) work.tests = tests
+        else delete work.tests
+      }
+      if (isEdit && isOk && path) {
+        if (!work.files.includes(path)) work.files.push(path)
+        delete work.tests // the code changed, so the old test result means nothing
+      }
+      return ran
+    }
 
     if (isEdit) {
       remember(`Edited ${file}`)
       editedFiles.add(input.file_path ?? input.notebook_path ?? file)
       await bump($, 'edits')
-    } else if (tool === 'Bash' && input.command) remember(`Ran command: ${input.command.slice(0, 120)}`)
+    } else if (isShell && input.command) remember(`Ran command: ${input.command.slice(0, 120)}`)
     else if (READ_TOOLS.includes(tool) && file) remember(`Read ${file}`)
 
     // File bet: the first file Claude edits decides it.
     if (bets?.file && !isFileSettled && isEdit && file) {
       isFileSettled = true
       const isRight = isWin(bets.file, file)
-      await showLine($, isRight ? 'surprised' : 'smug', await settleBet($, attitude, isRight, bets.file, file))
+      const line = await settleBet($, attitude, isRight, bets.file, file)
+      betNews = line
+      await showLine($, isRight ? 'surprised' : 'smug', line)
       holdLine(await $.clock.now())
-      return next(e)
+      return run()
     }
 
     // Put this change in the "to look at" slot for Haiku (the newest change wins).
@@ -254,8 +431,9 @@ export const register: Register = (on, options) => {
       if (isEdit) {
         await say($, attitude, 'watching', 'edit', { file })
         lastTalkAt = now
-      } else if (tool === 'Bash' && input.command) {
-        await say($, attitude, 'surprised', 'bash', { cmd: shortCmd(input.command) })
+      } else if (isShell && input.command) {
+        const moment = commandMoment(input.command, new Date(now).getDay() === 5)
+        await say($, attitude, 'surprised', moment, { cmd: shortCmd(input.command) })
         lastTalkAt = now
       } else if (READ_TOOLS.includes(tool) && file) {
         await say($, attitude, 'smug', 'read', { file })
@@ -265,7 +443,13 @@ export const register: Register = (on, options) => {
 
     // Run the tool. If you had to approve it, judge how you answered.
     answeredAfterMs = null
-    const ran = await next(e)
+    const ran = await run()
+    // The tests are done: that always deserves a comment (your bet gets its own one below).
+    if (tests && !bets?.tests && answeredAfterMs === null) {
+      const isGreen = tests === 'pass'
+      await say($, attitude, isGreen ? 'smug' : 'angry', isGreen ? 'testsPass' : 'testsFail')
+      lastTalkAt = await $.clock.now()
+    }
     if (answeredAfterMs !== null) {
       const waited: number = answeredAfterMs
       answeredAfterMs = null
@@ -291,23 +475,30 @@ export const register: Register = (on, options) => {
       }
     }
 
-    // Tests bet: the first test command Claude runs decides it. A failing command is an error result.
-    if (bets?.tests && !isTestsSettled && tool === 'Bash' && input.command && isTestCommand(input.command)) {
+    // Tests bet: the first test run with a clear result decides it.
+    if (bets?.tests && !isTestsSettled && tests) {
       isTestsSettled = true
-      const passed = ran.deny === undefined && ran.isError !== true
+      const passed = tests === 'pass'
       const isRight = (bets.tests === 'pass') === passed
       const line = await settleBet($, attitude, isRight, `tests ${bets.tests}`, passed ? 'tests pass' : 'tests fail')
+      betNews = [betNews, line].filter(Boolean).join(' ')
       await showLine($, isRight ? 'surprised' : 'smug', line)
       holdLine(await $.clock.now())
     }
     return ran
   })
 
-  // Claude finished: settle what's left of the bets, or judge you a little.
+  // Claude finished: settle what's left of the bets, say where you were, or judge you a little.
   on('turn.complete', async ($, e, next) => {
+    // Only a helper agent finished, not Claude itself.
+    if (e.agentId !== undefined) return next(e)
     const now = await $.clock.now()
-    const took = now - turnStartedAt
     lastTurnEndedAt = now
+
+    work.status = e.reason === 'answer' ? 'done' : 'stopped'
+    await savePlace($)
+    hasNews = !e.isAborted // you stopped it yourself, so you are here
+    if (isIdle && hasNews) await planCall($, CALL_DONE_MS)
 
     if (bets) {
       const lines: string[] = []
@@ -321,15 +512,22 @@ export const register: Register = (on, options) => {
       }
       bets = null
       if (lines.length) {
+        betNews = [betNews, ...lines].filter(Boolean).join(' ')
         await showLine($, isAnyWin ? 'surprised' : 'smug', lines.join('  '))
         holdLine(await $.clock.now())
         return next(e)
       }
     }
 
+    // It took long, or you are in another window: say where you were, and what the cat thinks of it.
+    if (work.asked && (leftAt || e.durationMs > LONG_TURN_MS)) {
+      await showRecap($, 'angry', '', pickLine(attitude, e.durationMs > LONG_TURN_MS ? 'longDone' : 'done'))
+      return next(e)
+    }
+
     // A smart line (or a bet result) just appeared: keep it on screen so you can read it.
     if (now - smartShownAt < SMART_READ_MS) return next(e)
-    await say($, attitude, took > LONG_TURN_MS ? 'angry' : 'smug', took > LONG_TURN_MS ? 'longDone' : 'done')
+    await say($, attitude, 'smug', 'done')
     return next(e)
   })
 
@@ -338,8 +536,63 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'hiss' }, async ($, e) => {
     const question = e.args.trim()
     if (!question) {
-      await update($, cat, () => ({ mood: 'smug', line: 'Talk to me: /hiss what did Claude just do? Or: /hiss week' }))
-      return { text: 'Try: /hiss what did Claude just change?  or  /hiss week', isTextDisplayOnly: true as const }
+      await update($, cat, () => ({ mood: 'smug', line: 'Lost? Type /hiss where. Or ask me: /hiss what did Claude just do?' }))
+      return { text: 'Try: /hiss where  or  /hiss what did Claude just change?  or  /hiss learn  or  /hiss week', isTextDisplayOnly: true as const }
+    }
+
+    // Where was I? Your last task and one next step. No AI needed.
+    if (/^(where( was i)?|recap)\W*$/i.test(question)) {
+      const text = work.asked ? recapText(work) : 'Nothing yet. Tell Claude what you want to do, and I will remember it.'
+      const joke = pickLine(attitude, 'lost')
+      await showLine($, 'smug', `${text} ${joke}`)
+      holdLine(await $.clock.now())
+      return { text: `🐈‍⬛ ${text} ${joke}`, isTextDisplayOnly: true as const }
+    }
+
+    // Forget this project: remove what the cat saved about it.
+    if (/^forget$/i.test(question)) {
+      const root = await $.session.root()
+      await $.store.delete(projectKey(root))
+      await $.store.delete(workKey(root))
+      work = emptyWork()
+      useProject(null)
+      await showLine($, 'sleepy', 'Project? What project?')
+      return { text: 'Hiss forgot this project.', isTextDisplayOnly: true as const }
+    }
+
+    // Learn this project: read a few basic files and write lines about it.
+    if (/^learn$/i.test(question)) {
+      if (!isSmart) return { text: 'Turn on "Smart lines" in /config first: learning uses Haiku.', isTextDisplayOnly: true as const }
+      await showLine($, 'watching', 'Reading about your project...')
+      const fail = async (why: string) => {
+        await showLine($, 'sleepy', why)
+        return { text: `${why} Nothing was changed.`, isTextDisplayOnly: true as const }
+      }
+      try {
+        const root = await $.session.root()
+        const facts = await collectFacts($, root)
+        if (!facts.used.length) return await fail('I found no README or package file here.')
+        const reply = await $.model.complete({
+          model: 'haiku',
+          system: learnSystem(attitude),
+          prompt: await $.session.redact(facts.text),
+          maxTokens: 2500,
+          effort: 'low',
+          timeoutMs: 45_000,
+        })
+        const learned = reply.isAnswered ? parseProject(reply.text, attitude) : null
+        if (!learned) return await fail('I could not learn this project. Try again.')
+        await $.store.set(projectKey(root), learned)
+        useProject(learned)
+        await say($, attitude, 'smug', 'hello')
+        lastTalkAt = smartShownAt = await $.clock.now()
+        return {
+          text: `Hiss learned this project.\n\n${learned.about}\n\nRead: ${facts.used.join(', ')} and the top folder names. To remove it: /hiss forget`,
+          isTextDisplayOnly: true as const,
+        }
+      } catch {
+        return await fail('I could not read this project.')
+      }
     }
 
     // Weekly report.
@@ -372,7 +625,7 @@ export const register: Register = (on, options) => {
     await bump($, 'questions')
     await update($, cat, () => ({ mood: 'watching', line: 'Hmm, let me think...' }))
     const messages = await $.session.messages()
-    const prompt = await $.session.redact(chatPrompt(question, recent, messages))
+    const prompt = await $.session.redact(aboutText(project) + chatPrompt(question, recent, messages))
     const reply = await $.model.complete({
       model: 'haiku',
       system: chatSystem(attitude),
@@ -408,7 +661,8 @@ export const register: Register = (on, options) => {
 
     return (
       <Box flexDirection="row">
-        <Box flexDirection="column">
+        {/* "mono" gives every character the same width, so the face is not crooked in the desktop app. */}
+        <Box flexDirection="column" mono>
           {rows.map((row, i) => (
             <Text key={`r${i}`} color="#f0a35e">
               {row}

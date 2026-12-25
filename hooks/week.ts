@@ -1,6 +1,6 @@
 // The weekly summary: the cat counts your habits per week and reports them with /hiss week.
 
-import type { Attitude } from './lines'
+import { tone, type Attitude } from './lines'
 
 export type WeekStats = {
   turns: number // messages you sent to Claude
@@ -9,6 +9,8 @@ export type WeekStats = {
   yesStreaks: number // times you said yes 3 times in a row
   pushbacks: number // times you said no to Claude or asked why
   breaks: number // breaks longer than 10 minutes
+  calls: number // times the cat called you with a notification
+  comebacks: number // ...of those, you were back within 2 minutes
   edits: number // file edits Claude made
   betsWon: number
   betsTotal: number
@@ -19,7 +21,7 @@ export type WeekStats = {
 export type WeekField = keyof WeekStats
 
 const FIELDS: WeekField[] = [
-  'turns', 'approvals', 'rubberStamps', 'yesStreaks', 'pushbacks', 'breaks',
+  'turns', 'approvals', 'rubberStamps', 'yesStreaks', 'pushbacks', 'breaks', 'calls', 'comebacks',
   'edits', 'betsWon', 'betsTotal', 'questions', 'smartLines',
 ]
 
@@ -57,6 +59,7 @@ export function weekTable(key: string, s: WeekStats): string {
     row('Yes-streaks', String(s.yesStreaks)),
     row('Times you pushed back', String(s.pushbacks)),
     row('Breaks (10+ min)', String(s.breaks)),
+    row('Times I called you', `${s.calls}${s.calls ? ` (back in 2 min: ${s.comebacks})` : ''}`),
     row('File edits by Claude', String(s.edits)),
     row('Bets won', `${s.betsWon} / ${s.betsTotal}`),
     row('Questions to the cat', String(s.questions)),
@@ -67,6 +70,7 @@ export function weekTable(key: string, s: WeekStats): string {
 // A verdict without AI, used when smart lines are off or Haiku doesn't answer.
 export function plainVerdict(s: WeekStats): string {
   if (s.turns === 0) return 'Nothing happened this week. Either you rested, or you used another AI. I hope you rested.'
+  if (s.calls >= 3 && s.comebacks / s.calls >= 0.5) return `I called you ${s.calls} times and you came back fast ${s.comebacks} times. Good human. The training works.`
   const stampRate = s.approvals ? s.rubberStamps / s.approvals : 0
   if (stampRate > 0.5) return 'More than half your approvals took under 1.5 seconds. That is not reviewing, that is a reflex.'
   if (s.pushbacks >= s.yesStreaks && s.pushbacks > 0) return 'You pushed back more than you rubber-stamped. Proud of you. Do not tell anyone I said that.'
@@ -74,23 +78,18 @@ export function plainVerdict(s: WeekStats): string {
   return 'An ok week. Read one more diff next week, and I will stop judging you. (I will not.)'
 }
 
-const tone: Record<Attitude, string> = {
-  chill: 'kind and encouraging',
-  sassy: 'teasing and playful, with dark developer humor (prod outages, legacy code, AI taking jobs)',
-  savage: 'roasting their habits (never them as a person), with dark developer humor (prod outages, legacy code, AI taking jobs)',
-}
-
 export function weekSystem(attitude: Attitude): string {
   return [
     'You are Hiss, a cheeky pixel cat that watches a developer work with an AI coding assistant.',
     'You get the numbers of their week. Write a short verdict: what they did well, and ONE concrete thing to do better next week.',
     'Use the real numbers. Simple English, short sentences (English is not their first language).',
-    `Tone: ${tone[attitude]}. Never cruel about the person.`,
+    `Tone: ${tone[attitude]}`,
     'At most 3 sentences. No markdown, no lists, no emojis.',
   ].join('\n')
 }
 
 export function weekPrompt(s: WeekStats): string {
   return Object.entries(s).map(([k, v]) => `${k}: ${v}`).join('\n') +
-    '\n\n(rubberStamps = approvals given in under 1.5 seconds; yesStreaks = 3 yeses in a row without own input)'
+    '\n\n(rubberStamps = approvals given in under 1.5 seconds; yesStreaks = 3 yeses in a row without own input; ' +
+    'calls = times the cat called them back to work; comebacks = they were back within 2 minutes, which is a real win.)'
 }

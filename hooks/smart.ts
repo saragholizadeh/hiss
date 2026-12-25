@@ -1,6 +1,6 @@
 // The "smart line": Haiku looks at one change Claude made and points at the ONE thing worth noticing.
 
-import type { Attitude } from './lines'
+import { tone, type Attitude } from './lines'
 
 // What we send to Haiku about one edit or command.
 export type Change = { file: string; diff: string; turn: number }
@@ -9,12 +9,6 @@ export type Change = { file: string; diff: string; turn: number }
 const MAX_DIFF_CHARS = 2500
 // The bubble wraps over a few lines; answers longer than this are cut.
 const MAX_LINE_CHARS = 280
-
-const tone: Record<Attitude, string> = {
-  chill: 'kind and encouraging, like a friendly coworker',
-  sassy: 'teasing and playful, a bit sarcastic, with dark developer humor (prod outages, legacy code, AI taking jobs), never about real harm to people',
-  savage: 'roasting the developer’s habits (never insulting them as a person), with dark developer humor (prod outages, legacy code, AI taking jobs), never about real harm to people',
-}
 
 export function systemPrompt(attitude: Attitude): string {
   return [
@@ -37,7 +31,7 @@ export function describeEdit(tool: string, input: Record<string, unknown>): stri
     diff = `- BEFORE:\n${str(input.old_string)}\n+ AFTER:\n${str(input.new_string)}`
   } else if (tool === 'Write') {
     diff = `+ NEW FILE CONTENT:\n${str(input.content)}`
-  } else if (tool === 'Bash') {
+  } else if (tool === 'Bash' || tool === 'PowerShell') {
     // For commands, the cat explains what the command does (it used to just ask "do you know?").
     const cmd = str(input.command)
     return cmd.trim() ? `COMMAND THE AI IS RUNNING:\n${cmd.slice(0, MAX_DIFF_CHARS)}` : null
@@ -56,14 +50,17 @@ export function describeEdit(tool: string, input: Record<string, unknown>): stri
 // Cleans what Haiku answered: one paragraph, no quotes.
 // If it's too long, keep only the full sentences that fit, so the cat never stops mid-sentence.
 export function cleanLine(text: string, max = MAX_LINE_CHARS): string {
-  const line = text.replace(/\s+/g, ' ').trim().replace(/^["'`]+|["'`]+$/g, '')
+  const line = text.replace(/\s+/g, ' ').trim()
+    // Remove quotes around the whole answer, but keep the ones around a word like `find`.
+    .replace(/^(["'`])((?:(?!\1).)*)\1$/, '$2')
   if (line.length <= max) return line
-  const sentences = line.match(/[^.!?]+[.!?]+(\s|$)/g) ?? []
+  // A sentence ends with a dot AND a space, so "login.ts" stays in one piece.
   let kept = ''
-  for (const sentence of sentences) {
-    if ((kept + sentence).trim().length > max) break
-    kept += sentence
+  for (const sentence of line.split(/(?<=[.!?])\s+/)) {
+    const longer = kept ? `${kept} ${sentence}` : sentence
+    if (longer.length > max) break
+    kept = longer
   }
   // No full sentence fits: cut at the last space instead of mid-word.
-  return kept.trim() || line.slice(0, line.lastIndexOf(' ', max - 1)) + '…'
+  return kept || line.slice(0, line.lastIndexOf(' ', max - 1)) + '…'
 }

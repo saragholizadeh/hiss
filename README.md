@@ -1,28 +1,33 @@
 # 🐈‍⬛ Hiss
 
-**A little pixel cat that keeps you awake while AI writes your code.**
+**Claude codes. You drift off. The cat brings you back.**
 
-You ask Claude for something. It works for a minute. You get bored and pick up your phone.
-When you come back, the code is done, it works, and you have no idea what happened.
+You ask Claude for something. It works for a minute. You open your phone, or another tab.
+Twenty minutes later you come back and think: "wait, what was I doing?"
 
-Hiss sits above your prompt in [Claude Code](https://claude.com/claude-code) and watches with you.
-It points at the one thing worth knowing, and it roasts you a little when you stop paying attention.
+Hiss is a mean little pixel cat above your prompt in [Claude Code](https://claude.com/claude-code).
+It calls you when Claude needs you, and it remembers where you were.
 
-![Hiss in action: I bet on cat.ts, Claude edited cat.ts, the cat was shocked](assets/demo.gif)
+Made for developers who lose focus easily, with or without ADHD. It's a small helper, not a medical tool.
 
-*I bet that Claude would change `cat.ts`. It did. The cat was not happy about it.*
+![Hiss in action: Claude fixes a bug, you leave, a notification calls you, and the cat tells you where you were](assets/focus.gif)
 
-## What Hiss does
+## How it brings you back
 
-- 👀 **Watches Claude with you.** It comments when Claude edits a file, reads code or runs a command.
-- 🧠 **Explains one thing.** A small, fast model (Haiku) picks the most interesting part of a change and explains it in simple words.
-- 💬 **Talks back.** Type `/hiss what did Claude just change?` and it answers. Only you see the answer, so it doesn't fill up Claude's memory.
-- 😾 **Catches your bad habits:**
-  - You approve Claude's changes in under 1.5 seconds ("Somewhere, a postmortem is writing itself.")
-  - You say "yes", "ok", "continue" 3 times in a row ("You're training your replacement, and doing a great job.")
-  - You leave Claude waiting while you scroll
-- 🎉 **Is proud of you** when you say no to Claude or ask "why?"
-- 👋 **Says welcome back** after a break, so you remember where you were.
+- 🔔 **It calls you once.** Claude is done or needs an answer, and you are in another window? You get one notification, not ten. If the window is in front but you do nothing, it waits a few minutes first.
+- 📍 **It keeps your place.** When you come back, you see what you asked, what changed, and one small next step:
+  > You asked: "fix the login bug". Claude changed login.ts and auth.ts. Next: read login.ts.
+- 🌅 **It still knows tomorrow.** Open the project again and it starts with your last task.
+- 🧭 **Lost? Type `/hiss where`.** Same reminder, any time. No AI needed.
+
+## How it keeps you here while you wait
+
+- 🎲 **Bets.** Guess what Claude will do (see below). Waiting is easier when you want to know if you were right.
+- 🧠 **One small explanation.** A fast model (Haiku) picks the most interesting part of a change and explains it in simple words.
+- 💬 **It talks back.** Type `/hiss what did Claude just change?`. Only you see the answer, so it doesn't fill up Claude's memory.
+- 😾 **It notices autopilot.** You approve a change in under 1.5 seconds, or say "ok" 3 times in a row? It will say something. It is proud of you when you say no or ask "why?".
+- 😈 **It roasts you the whole time.** Dark jokes about your code, your career and the prod server you are about to kill. When Claude thinks and the screen is quiet, it gets worse.
+  > Claude is thinking. One of you should.
 
 ## 🎲 The bet game
 
@@ -42,7 +47,20 @@ fix the login bug #bet auth.ts #bet pass
 - The cat tells you if you were right, and keeps your record across sessions.
 - Part of a file name is enough: `#bet login` matches `login.ts`.
 
+![Hiss in action: I bet on cat.ts, Claude edited cat.ts, the cat was shocked](assets/demo.gif)
+
+*I bet that Claude would change `cat.ts`. It did. The cat was not happy about it.*
+
 Why? Guessing makes you think about your own code: "where does this bug live?" That's the skill we lose when AI does everything.
+
+## 🎓 Teach it your project
+
+Type `/hiss learn` inside a project. The cat then makes jokes and explanations about *your* project, not only random ones.
+
+- It reads the top folder names and the start of these files, if you have them: `README.md`, `package.json`, `pyproject.toml`, `composer.json`, `go.mod`, `Cargo.toml`.
+- That text goes to Haiku through your own Claude account. The result is saved on your computer.
+- Nothing is read until you type the command. `/hiss forget` removes it.
+- Changed the attitude or the README? Run `/hiss learn` again.
 
 ## 📊 Weekly report
 
@@ -58,25 +76,46 @@ In Claude Code, type:
 
 Press `y` to add the marketplace, then pick where to install it. That's it. The cat shows up above your prompt.
 
+**Desktop app (Mac or Windows):** Hiss works in the **Code** tab, not in the normal chat.
+
+1. Open a local session in the **Code** tab.
+2. Click **+** next to the prompt box, then **Plugins** (or **Add plugins**).
+3. Add the marketplace `saragholizadeh/hiss`, then add **hiss**.
+
+You can't find the marketplace button? If you have Claude Code in your terminal, run this. The desktop app uses the same settings:
+
+```
+claude plugin install hiss --marketplace saragholizadeh/hiss
+```
+
+Plugins don't work in cloud or WSL sessions.
+
+**Notifications** work in iTerm2, kitty and Ghostty, and on Linux with `notify-send`. In other places you may not get the call, but the reminder above your prompt still works.
+
 ## Settings
 
 Type `/config` and look for **hiss**:
 
 | Setting | Choices | What it changes |
 |---|---|---|
-| Attitude | `chill`, `sassy` (default), `savage` | How mean the cat is. Chill is kind. Savage has dark humor about prod outages and AI taking your job. |
+| Attitude | `chill`, `sassy` (default), `savage` | How mean the cat is. Chill is kind. Sassy has dark humor about prod outages and AI taking your job. Savage has no mercy. |
+| Call me back | on (default) / off | The notification when Claude is done or needs you. |
 | Smart lines | on (default) / off | The Haiku explanations. They use a little of your Claude usage. |
 
 ## Is it safe?
 
-- Hiss only sees what happens inside Claude Code. No mouse, no screen, no other apps.
-- Before a change goes to Haiku, secrets like API keys are hidden.
+- Hiss only sees what happens inside Claude Code, and if your terminal window is in front or not. No mouse, no screen, no other apps.
+- To keep your place, it saves your last message (one short line) and file names on your computer. `/hiss forget` removes them.
+- Notifications never show your message or your code, because other people may see your screen.
+- With smart lines on, parts of code changes and commands go to Haiku through your Claude account. Check that your company allows this.
+- If you ask the cat a question, your recent chat goes to Haiku too, even with smart lines off.
+- Before text goes to Haiku, Hiss tries to hide secrets like API keys. It may miss some.
 - It never blocks Claude or asks you to do anything. You can ignore it (it will notice, though).
 
 ## Why I made this
 
-AI makes us fast, but it also makes it easy to stop paying attention and stop learning.
-I wanted something small and funny that keeps me with my code. Maybe it helps you too.
+AI made the coding fast, but it also gave us many small waits. Every wait is a chance to drift off.
+I wanted something small and funny that brings me back to my code. Maybe it helps you too.
 
 ## License
 

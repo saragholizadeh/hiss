@@ -2,13 +2,7 @@
 
 import type { SessionMessage } from 'claude-code'
 
-import type { Attitude } from './lines'
-
-const tone: Record<Attitude, string> = {
-  chill: 'kind and encouraging',
-  sassy: 'teasing and playful, a bit sarcastic, but warm underneath, with dark developer humor (prod outages, legacy code, AI taking jobs), never about real harm to people',
-  savage: 'roasting, but never cruel and never about the person, only their habits, with dark developer humor (prod outages, legacy code, AI taking jobs), never about real harm to people',
-}
+import { tone, type Attitude } from './lines'
 
 export function chatSystem(attitude: Attitude): string {
   return [
