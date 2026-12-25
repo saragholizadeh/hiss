@@ -28,6 +28,8 @@ export type Moment =
   | 'callDone' | 'callAnswer'
   // Claude finished with a question for you.
   | 'question'
+  // Claude runs a command that only looks at things.
+  | 'look'
   // Commands and results that deserve their own joke.
   | 'commit' | 'push' | 'pushFriday' | 'install' | 'remove' | 'testsPass' | 'testsFail'
 
@@ -68,6 +70,7 @@ const chill: Bank = {
   lost: ["No problem, I kept your place."],
   callDone: ["I kept your place."],
   callAnswer: ["It waits for you."],
+  look: ["Claude is just looking around. Nothing changes yet.", "Only reading. A good moment to think about what you want."],
   question: ["Claude has a question for you. Take your time.", "Your turn. Claude wants to know what you think."],
   commit: ["A commit. Nice, a safe point to come back to."],
   push: ["Pushing. Your work is on its way."],
@@ -91,7 +94,7 @@ const sassy: Bank = {
     "Don't care about {file}? Ok. I'll remember you said that.",
   ],
   bash: [
-    "`{cmd}`. Hold on, I'll tell you what this does.",
+    "`{cmd}`. This one really does something. Eyes here.",
     "Claude is running `{cmd}`. Eyes on the terminal, it's not scary.",
   ],
   read: ["Claude is reading {file}. Someone has to.", "{file}... when did YOU last read this file?"],
@@ -138,6 +141,16 @@ const sassy: Bank = {
   ],
   callDone: ["Come back before it asks for your salary.", "It worked. You didn't.", "Your code changed while you were gone. Sleep well."],
   callAnswer: ["It's alone in there with your code.", "Hurry, it's starting to make its own decisions."],
+  look: [
+    "Claude is only reading. Your code is safe. Your pride isn't.",
+    "It's searching your project. Nobody told it there's nothing good in there.",
+    "Just looking, not touching. Like you with your gym card.",
+    "Nothing changes yet. It's still looking for the body.",
+    "Claude is looking for clues. You are the main suspect.",
+    "Reading, reading. One of you has to know this code.",
+    "It's only looking. The damage comes later.",
+    "Claude is reading your old code. Good thing it can't feel pain.",
+  ],
   question: [
     "Claude asked you a question. An AI wants your opinion. Frame this moment.",
     "A question for you. Quick, act like you read the code.",
@@ -176,7 +189,7 @@ const savage: Bank = {
   ],
   bash: [
     "`{cmd}`. Watch, you'll need to explain this in an interview one day.",
-    "Running `{cmd}`. Stay, I'll explain it before you get lost.",
+    "Running `{cmd}`. Stay. This one can hurt.",
   ],
   read: ["Claude is reading {file}. Unlike some people.", "{file}: Claude has read it more times than you now."],
   done: [
@@ -219,6 +232,16 @@ const savage: Bank = {
   ],
   callDone: ["One of you two is still working. Guess who.", "It didn't need you. Come back and pretend."],
   callAnswer: ["Click yes, like you always do.", "It needs a human. You were the only one left."],
+  look: [
+    "Claude is reading your code. Even robots deserve better.",
+    "It's searching for the good part of this project. This may take years.",
+    "Only reading. The crime already happened. This is the investigation.",
+    "It reads your code so you don't have to. You never did anyway.",
+    "Looking at your files. If it had eyes, it would close them.",
+    "Nothing changed yet. Enjoy the last quiet minute of this repo.",
+    "Claude is looking for the person who wrote this. Run.",
+    "It's digging in old code. Somebody should call the police.",
+  ],
   question: [
     "Claude asked for a human. It got you.",
     "It wants you to decide something. You pay it so you don't have to.",

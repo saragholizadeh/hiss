@@ -23,7 +23,7 @@ Made for developers who lose focus easily, with or without ADHD. It's a small he
 ## How it keeps you here while you wait
 
 - 🎲 **Bets.** Guess what Claude will do (see below). Waiting is easier when you want to know if you were right.
-- 🧠 **One small explanation.** A fast model (Haiku) picks the most interesting part of a change and explains it in simple words.
+- 🧠 **One small explanation.** When Claude changes something, a fast model (Haiku) says in simple words what is different now. These lines start with "About", like "About login.ts: ...". Everything else is a joke.
 - 💬 **It talks back.** Type `/hiss what did Claude just change?`. Only you see the answer, so it doesn't fill up Claude's memory.
 - 😾 **It notices autopilot.** You approve a change in under 1.5 seconds, or say "ok" 3 times in a row? It will say something. It is proud of you when you say no or ask "why?".
 - 😈 **It roasts you the whole time.** Dark jokes about your code, your career and the prod server you are about to kill. When Claude thinks and the screen is quiet, it gets worse.
@@ -103,7 +103,7 @@ Type `/config` and look for **hiss**:
 - Hiss only sees what happens inside Claude Code, and if your terminal window is in front or not. No mouse, no screen, no other apps.
 - To keep your place, it saves your last message (one short line) and file names on your computer. `/hiss forget` removes them.
 - Notifications never show your message or your code, because other people may see your screen.
-- With smart lines on, parts of code changes and commands go to Haiku through your Claude account. Check that your company allows this.
+- With smart lines on, your last message (one short line) and parts of code changes and commands go to Haiku through your Claude account. Check that your company allows this.
 - If you ask the cat a question, your recent chat goes to Haiku too, even with smart lines off.
 - Before text goes to Haiku, Hiss tries to hide secrets like API keys. It may miss some.
 - It never blocks Claude or asks you to do anything. You can ignore it (it will notice, though).

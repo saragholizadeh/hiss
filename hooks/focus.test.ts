@@ -12,7 +12,7 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 
 // A pretend computer: a clock, a store, a window that can be in front or in the back, and notifications.
-function computer(on: On, options: { notify?: 'sent' | 'no-channel' | 'no-surface' | 'disabled'; platform?: string; programError?: string; saved?: Record<string, unknown>; surfaces?: ('terminal' | 'desktop')[] } = {}) {
+function computer(on: On, options: { notify?: 'sent' | 'no-channel' | 'no-surface' | 'disabled'; platform?: string; programError?: string; aiReply?: string; saved?: Record<string, unknown>; surfaces?: ('terminal' | 'desktop')[] } = {}) {
   const pc = {
     clock: mock.clock(on, { now: START }),
     focus: 'focused',
@@ -51,7 +51,7 @@ function computer(on: On, options: { notify?: 'sent' | 'no-channel' | 'no-surfac
   })
   on('model.complete', () => {
     pc.aiCalls += 1
-    return { value: { isAnswered: false, reason: 'empty-reply' } as never }
+    return { value: (options.aiReply ? { isAnswered: true, text: options.aiReply } : { isAnswered: false, reason: 'empty-reply' }) as never }
   })
   return pc
 }
@@ -338,6 +338,51 @@ test('a bet result stays visible next to the reminder', async ($, on) => {
   const text = await bubble($)
   expect(text).toContain('You asked: "fix the footer".')
   expect(text).toContain('Record: 1/1')
+})
+
+const hiss = async ($: Engine, args: string) =>
+  (await $.command.run({ command: 'hiss', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })).text ?? ''
+const shell = ($: Engine, command: string) => $.tool.call({ tool: 'Bash', command, description: 'test' })
+const says = async ($: Engine) => (await bubble($)).replace(/\s+/g, ' ')
+
+test('desktop app: a hidden note in your message is not your words', async ($, on) => {
+  computer(on)
+  await open($)
+  const note = '<system-reminder>\nToday is Friday.\n</system-reminder>\n'
+  await ask($, `${note}fix the footer`, 'unclassified')
+  await finish($)
+  expect(await hiss($, 'where')).toContain('You asked: "fix the footer".')
+  await ask($, note, 'unclassified') // only a note: your place stays
+  expect(await hiss($, 'where')).toContain('You asked: "fix the footer".')
+})
+
+test('a command that only reads gets a joke, a command that changes something gets an explanation', async ($, on) => {
+  const pc = computer(on, { aiReply: 'You get one more package. Check who made it.' })
+  await open($)
+  await ask($, 'check the form')
+  await pc.clock.advance(15 * SECOND)
+  await shell($, "grep -rn 'footer' src | head -5")
+  await pc.clock.advance(5 * SECOND)
+  expect(pc.aiCalls).toBe(0)
+  const text = await says($)
+  expect(banks.sassy.look.some(joke => text.includes(joke))).toBe(true)
+
+  await pc.clock.advance(20 * SECOND)
+  await shell($, 'npm install zod')
+  await pc.clock.advance(5 * SECOND)
+  expect(pc.aiCalls).toBe(1)
+  expect(await says($)).toContain('About this command: You get one more package. Check who made it.')
+})
+
+test('files in a temp folder are not your project', async ($, on) => {
+  const pc = computer(on, { aiReply: 'Something.' })
+  await open($)
+  await ask($, 'fix the footer')
+  await $.tool.call({ tool: 'Write', file_path: 'C:\\Users\\me\\AppData\\Local\\Temp\\claude\\try.ts', content: 'x'.repeat(100) })
+  await pc.clock.advance(5 * SECOND)
+  await finish($)
+  expect(pc.aiCalls).toBe(0)
+  expect(await hiss($, 'where')).not.toContain('try.ts')
 })
 
 test('the next day it starts with your last task, without secrets and without AI', async ($, on) => {

@@ -17,6 +17,16 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 // "src/auth/login.ts" -> "login.ts": short names read better in a speech bubble.
 export const shortName = (path: string) => path.split(/[\\/]/).pop() || path
 
+// Your own words in a message. Apps add hidden notes to it: <system-reminder>...</system-reminder>.
+const HIDDEN = /<(system-reminder|task-notification|command-[\w-]+|local-command-[\w-]+|ide_\w+)\b[^>]*>[\s\S]*?(?:<\/\1\b[^>]*>|$)/gi
+const PASTE = /<pasted_content\b[^>]*>([\s\S]*?)(?:<\/pasted_content\b[^>]*>|$)/gi
+
+export function ownWords(text: string): string {
+  const seen = text.replace(HIDDEN, ' ')
+  // You wrote something next to a paste? Your own words say best what you want.
+  return seen.replace(PASTE, ' ').trim() || seen.replace(PASTE, '$1').trim()
+}
+
 // The first line of your message, cut between two words.
 export function shortAsk(text: string): string {
   const line = (text.trim().split('\n')[0] ?? '').replace(/\s+/g, ' ').trim()
@@ -66,8 +76,9 @@ export const workKey = (root: string) => `work:${root}`
 // Reads a saved place. Returns null if there is none, or if it is too old to help.
 export function savedWork(value: unknown, now: number): Work | null {
   const v = value as (Partial<Work> & { at?: number }) | undefined
-  if (!v?.asked || !Array.isArray(v.files) || now - Number(v.at ?? 0) > MAX_AGE_MS) return null
+  const asked = ownWords(v?.asked ?? '')
+  if (!v || !asked || !Array.isArray(v.files) || now - Number(v.at ?? 0) > MAX_AGE_MS) return null
   // Claude can't still be working on it: that session is over.
   const status = v.status === 'done' || v.status === 'question' ? v.status : 'stopped'
-  return { asked: v.asked, files: v.files, tests: v.tests, status }
+  return { asked, files: v.files, tests: v.tests, status }
 }

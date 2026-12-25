@@ -1,25 +1,61 @@
-// The "smart line": Haiku looks at one change Claude made and points at the ONE thing worth noticing.
+// The "smart line": Haiku looks at one change Claude made and says in simple words what is different now.
 
+import { isTestCommand } from './bet'
 import { tone, type Attitude } from './lines'
 
-// What we send to Haiku about one edit or command.
-export type Change = { file: string; diff: string; turn: number }
+// What we send to Haiku about one edit or command, and what the line is about ("login.ts").
+export type Change = { about: string; diff: string; turn: number }
 
 // Keep requests small (cheap and fast). Big edits are cut.
 const MAX_DIFF_CHARS = 2500
-// The bubble wraps over a few lines; answers longer than this are cut.
-const MAX_LINE_CHARS = 280
+// One look must be enough to read it.
+const MAX_LINE_CHARS = 180
 
 export function systemPrompt(attitude: Attitude): string {
   return [
-    'You are Hiss, a cheeky pixel cat sitting next to a developer while an AI coding assistant edits their code.',
-    'The developer is distracted and tends to accept everything without reading it.',
-    'Look at the change and pick ONE thing worth learning or noticing: a concept, a pattern, a risk, or a clever trick.',
-    'If it is a shell command, explain in simple words what it does and why the AI runs it.',
-    'Name the concrete thing (the function, keyword, API or pattern) and say in plain, simple English why it matters.',
+    'You are Hiss, a mean little pixel cat next to a developer while an AI assistant (Claude) works on their code.',
+    'The developer looks away a lot. You get one change. Tell them what is different now, so they understand it in one look.',
+    'Say what it means for the app or for their task. Do not describe how the code or the command is written.',
+    'If something can go wrong or needs a look, say that.',
+    'Their English is basic. Use short, common words, like you talk to a friend. No jargon, no names of functions or variables.',
+    'Only say what you can really see in the change. Do not guess.',
+    'Nothing useful to say? Answer only: SKIP',
+    'Good: The login now checks the password. Before, every password worked. Yes, every one.',
+    'Bad: The function now uses strict equality instead of assignment. (this is how, not what it means)',
+    'Bad: This runs a command that lists the files. (nobody needs that)',
     `Tone: ${tone[attitude]}.`,
-    `Answer in 1 or 2 short, complete sentences, at most ${MAX_LINE_CHARS - 60} characters. No greeting, no quotes, no markdown, no emojis.`,
+    'Answer in 1 or 2 short, complete sentences, at most 25 words in total. No greeting, no quotes, no markdown, no emojis.',
   ].join('\n')
+}
+
+// Commands that only look at things.
+const LOOKS = new Set(
+  'ls dir tree cat type head tail less more grep egrep rg findstr find fd wc sort uniq cut tr awk sed jq echo printf pwd cd which where file stat du df diff cmp test true sleep date basename dirname gc gci sls'.split(' '),
+)
+const GIT_LOOKS = new Set('status log diff show blame grep ls-files rev-parse describe shortlog reflog fetch'.split(' '))
+// Words around a command that do nothing alone: "for f in ...", "do", "xargs", "NAME=value".
+const GLUE = /^(\s*(for\s.*|do|done|if|then|else|elif|fi|while|until|[{}()!]|xargs(\s+-\S+)*|time|\w+=\S*)(\s+|$))+/
+
+// Does this command change nothing? Then there is nothing to explain.
+export function isOnlyReading(command: string): boolean {
+  const plain = command
+    .replace(/'[^']*'|"[^"]*"/g, 'x')
+    .replace(/\d?>\s*(&\d|\/dev\/null|\$null|nul\b)/gi, '')
+    .replace(/\bgit(\s+(-[Cc]\s+\S+|--[\w-]+(=\S+)?))+/g, 'git')
+  // It writes to a file, edits a file, or deletes.
+  if (/>|\bsed\b[^|;&]*\s-i|-delete\b|-exec(dir)?\s+(rm|mv)\b/.test(plain)) return false
+  const parts = plain.split(/[;|&\n]+/).map(part => part.replace(GLUE, '').trim()).filter(Boolean)
+  return parts.length > 0 && parts.every(part => {
+    const [first = '', second = ''] = part.toLowerCase().split(/\s+/)
+    if (first === 'git') return GIT_LOOKS.has(second)
+    return LOOKS.has(first) || /^(get|select|where|sort|measure|format|test|resolve)-/.test(first) // PowerShell
+  })
+}
+
+// Claude keeps its own notes and test scripts in a temp folder. They are not your project.
+export function isScratch(path: string, root: string): boolean {
+  const clean = (p: string) => p.replace(/\\/g, '/').toLowerCase()
+  return /\/(tmp|temp|scratchpad)\//.test(clean(path)) && !clean(path).startsWith(`${clean(root)}/`)
 }
 
 // Turns a tool call's input into a short "before/after" text. Returns null for tools we don't explain.
@@ -32,9 +68,9 @@ export function describeEdit(tool: string, input: Record<string, unknown>): stri
   } else if (tool === 'Write') {
     diff = `+ NEW FILE CONTENT:\n${str(input.content)}`
   } else if (tool === 'Bash' || tool === 'PowerShell') {
-    // For commands, the cat explains what the command does (it used to just ask "do you know?").
     const cmd = str(input.command)
-    return cmd.trim() ? `COMMAND THE AI IS RUNNING:\n${cmd.slice(0, MAX_DIFF_CHARS)}` : null
+    if (!cmd.trim() || isOnlyReading(cmd) || isTestCommand(cmd)) return null
+    return `COMMAND THE AI IS RUNNING:\n${cmd.slice(0, MAX_DIFF_CHARS)}`
   } else if (tool === 'MultiEdit' && Array.isArray(input.edits)) {
     diff = input.edits
       .map((ed: Record<string, unknown>) => `- BEFORE:\n${str(ed.old_string)}\n+ AFTER:\n${str(ed.new_string)}`)
@@ -47,20 +83,31 @@ export function describeEdit(tool: string, input: Record<string, unknown>): stri
   return diff.length > MAX_DIFF_CHARS ? diff.slice(0, MAX_DIFF_CHARS) + '\n[...cut]' : diff
 }
 
-// Cleans what Haiku answered: one paragraph, no quotes.
-// If it's too long, keep only the full sentences that fit, so the cat never stops mid-sentence.
-export function cleanLine(text: string, max = MAX_LINE_CHARS): string {
-  const line = text.replace(/\s+/g, ' ').trim()
-    // Remove quotes around the whole answer, but keep the ones around a word like `find`.
-    .replace(/^(["'`])((?:(?!\1).)*)\1$/, '$2')
-  if (line.length <= max) return line
-  // A sentence ends with a dot AND a space, so "login.ts" stays in one piece.
+// One paragraph, without quotes around the whole answer (the ones around a word like `find` stay).
+const tidy = (text: string) => text.replace(/\s+/g, ' ').trim().replace(/^(["'`])((?:(?!\1).)*)\1$/, '$2')
+
+// Only the full sentences that fit. '' if there is none: half a sentence helps nobody.
+export function wholeSentences(text: string, max = MAX_LINE_CHARS): string {
   let kept = ''
-  for (const sentence of line.split(/(?<=[.!?])\s+/)) {
+  // A sentence ends with a dot AND a space, so "login.ts" stays in one piece.
+  for (const sentence of tidy(text).split(/(?<=[.!?])\s+/)) {
     const longer = kept ? `${kept} ${sentence}` : sentence
-    if (longer.length > max) break
+    if (longer.length > max || !/[.!?][)"'`]*$/.test(sentence)) break
     kept = longer
   }
-  // No full sentence fits: cut at the last space instead of mid-word.
-  return kept || line.slice(0, line.lastIndexOf(' ', max - 1)) + '…'
+  return kept
+}
+
+// What Haiku said, ready to show. '' if it has nothing useful, or if it didn't finish a sentence.
+// "About ..." tells you that this one is real and not a joke.
+export function smartLine(about: string, reply: string): string {
+  const line = /\bSKIP\b/.test(reply) ? '' : wholeSentences(reply)
+  return line && `About ${about}: ${line}`
+}
+
+// For the bubble: everything if it fits, else full sentences, else a cut between two words.
+export function cleanLine(text: string, max = MAX_LINE_CHARS): string {
+  const line = tidy(text)
+  if (line.length <= max) return line
+  return wholeSentences(line, max) || line.slice(0, line.lastIndexOf(' ', max - 1)) + '…'
 }

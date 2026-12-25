@@ -7,12 +7,12 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { CatState, Mood } from '../types'
 import { catRows } from './cat'
 import { commandMoment, pickLine, setOwnLines, type Attitude, type Moment } from './lines'
-import { cleanLine, describeEdit, systemPrompt, type Change } from './smart'
+import { cleanLine, describeEdit, isOnlyReading, isScratch, smartLine, systemPrompt, type Change } from './smart'
 import { chatPrompt, chatSystem } from './chat'
 import { aboutText, collectFacts, learnSystem, parseProject, projectKey, type Project } from './project'
 import { asScore, describeBets, filesText, isTestCommand, isWin, scoreText, takeBets, testResult, type Bets } from './bet'
 import { callPerson } from './call'
-import { emptyWork, isQuestion, recapText, savedWork, shortAsk, shortName, workKey, type Work } from './recap'
+import { emptyWork, isQuestion, ownWords, recapText, savedWork, shortAsk, shortName, workKey, type Work } from './recap'
 import { asWeek, lastWeekKey, plainVerdict, weekKey, weekPrompt, weekSystem, weekTable, type WeekField } from './week'
 
 // The cat's state lives in $.state, so it survives a reload of the mod.
@@ -104,6 +104,7 @@ const holdLine = (now: number) => {
 let attitude: Attitude = 'sassy' // how mean the cat is
 let canCall = true // the "Call me back" setting
 let work: Work = emptyWork()
+let projectRoot = ''
 let betNews = '' // this turn's bet results, so the reminder doesn't hide them
 let leftAt = 0 // when your window went to the back (0 = you are here)
 let isIdle = true
@@ -211,7 +212,7 @@ export const register: Register = (on, options) => {
   let editedFiles = new Set<string>()
 
   on('session.start', async ($, e, next) => {
-    const root = await $.session.root()
+    const root = projectRoot = await $.session.root()
     useProject(((await $.store.get(projectKey(root))) as Project | undefined) ?? null)
     await $.command.register({
       name: 'hiss',
@@ -262,7 +263,7 @@ export const register: Register = (on, options) => {
         isAsking = true
         try {
           // Mask secrets (API keys, tokens) before the text leaves this machine.
-          const prompt = await $.session.redact(`${aboutText(project)}File: ${job.file}\n\n${job.diff}`)
+          const prompt = await $.session.redact(`${aboutText(project)}THE DEVELOPER ASKED: ${work.asked || '(unknown)'}\n\n${job.diff}`)
           const reply = await $.model.complete({
             model: 'haiku',
             system: systemPrompt(attitude),
@@ -275,7 +276,7 @@ export const register: Register = (on, options) => {
           // Also drop it if the reminder is on screen: that one matters more.
           const isRecapFresh = (await $.clock.now()) - recapAt < SMART_READ_MS
           if (reply.isAnswered && job.turn === turnNumber && !isRecapFresh) {
-            const line = cleanLine(reply.text)
+            const line = smartLine(job.about, reply.text)
             if (line) {
               await update($, cat, () => ({ mood: 'watching', line }))
               smartShownAt = lastTalkAt = await $.clock.now()
@@ -295,19 +296,22 @@ export const register: Register = (on, options) => {
   on('prompt.submit', async ($, e, next) => {
     // Not from you (a background task, a timer): your place and your bets stay as they are.
     if (e.isMeta || !FROM_YOU.includes(e.origin.kind)) return next(e)
-    const now = await $.clock.now()
-    await cameBack($)
     // Take the "#bet ..." words out of the message first, so Claude doesn't see your guesses.
     const taken = takeBets(e.text ?? '')
     const text = taken.text
+    const mine = ownWords(text)
+    // Only a hidden note from the app: not from you either.
+    if (!mine && !taken.bets && !e.attachments?.length) return next(e)
+    const now = await $.clock.now()
+    await cameBack($)
     bets = taken.bets
     isFileSettled = isTestsSettled = false
     editedFiles = new Set()
     betNews = ''
     // "yes" and "continue" go on with the same task. A message sent while Claude works adds to it.
-    if (AGREE.test(text) && work.asked) work = { ...work, status: 'working' }
+    if (AGREE.test(mine) && work.asked) work = { ...work, status: 'working' }
     // Secrets are hidden first, because your place is saved on disk.
-    else work = { asked: shortAsk(await $.session.redact(text)), files: e.turnId ? work.files : [], status: 'working' }
+    else work = { asked: shortAsk(await $.session.redact(mine)), files: e.turnId ? work.files : [], status: 'working' }
     await savePlace($)
     const wasOnBreak = lastTurnEndedAt > 0 && now - lastTurnEndedAt > BREAK_MS
     lastTalkAt = now
@@ -322,14 +326,14 @@ export const register: Register = (on, options) => {
       return next({ ...e, text })
     }
 
-    if (AGREE.test(text)) {
+    if (AGREE.test(mine)) {
       yesStreak += 1
       if (yesStreak % YES_LIMIT === 0) {
         await bump($, 'yesStreaks')
         await say($, attitude, 'angry', 'yesStreak', { n: yesStreak })
         return next(e)
       }
-    } else if (PUSHBACK.test(text)) {
+    } else if (PUSHBACK.test(mine)) {
       yesStreak = 0
       await bump($, 'pushbacks')
       await say($, attitude, 'surprised', 'pushback')
@@ -382,7 +386,7 @@ export const register: Register = (on, options) => {
     const tool = String(e.tool)
     const input = e as { file_path?: string; notebook_path?: string; path?: string; command?: string }
     const file = shortName(input.file_path ?? input.notebook_path ?? input.path ?? '')
-    const isEdit = EDIT_TOOLS.includes(tool)
+    const isEdit = EDIT_TOOLS.includes(tool) && !isScratch(input.file_path ?? input.notebook_path ?? '', projectRoot)
     const isShell = SHELL_TOOLS.includes(tool)
     const isTest = isShell && !!input.command && isTestCommand(input.command)
 
@@ -424,9 +428,9 @@ export const register: Register = (on, options) => {
 
     // Put this change in the "to look at" slot for Haiku (the newest change wins).
     if (isSmart && now - lastSmartAt > SMART_GAP_MS) {
-      const diff = describeEdit(tool, e as Record<string, unknown>)
+      const diff = isEdit || isShell ? describeEdit(tool, e as Record<string, unknown>) : null
       if (diff) {
-        pending = { file: file || 'terminal', diff, turn: turnNumber }
+        pending = { about: file || 'this command', diff: file ? `File: ${file}\n${diff}` : diff, turn: turnNumber }
         lastSmartAt = now
       }
     }
@@ -436,7 +440,7 @@ export const register: Register = (on, options) => {
         await say($, attitude, 'watching', 'edit', { file })
         lastTalkAt = now
       } else if (isShell && input.command) {
-        const moment = commandMoment(input.command, new Date(now).getDay() === 5)
+        const moment = isOnlyReading(input.command) ? 'look' : commandMoment(input.command, new Date(now).getDay() === 5)
         await say($, attitude, 'surprised', moment, { cmd: shortCmd(input.command) })
         lastTalkAt = now
       } else if (READ_TOOLS.includes(tool) && file) {

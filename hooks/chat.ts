@@ -3,6 +3,7 @@
 import type { SessionMessage } from 'claude-code'
 
 import { tone, type Attitude } from './lines'
+import { ownWords } from './recap'
 
 export function chatSystem(attitude: Attitude): string {
   return [
@@ -19,8 +20,9 @@ export function chatSystem(attitude: Attitude): string {
 // Builds the cat's "what I know" text: recent actions plus the last few chat messages.
 export function chatPrompt(question: string, recent: string[], messages: SessionMessage[]): string {
   const chat = messages
+    .map(m => ({ role: m.role, text: ownWords(m.text) }))
+    .filter(m => m.text)
     .slice(-6)
-    .filter(m => m.text.trim())
     .map(m => `${m.role === 'user' ? 'Developer' : 'Claude'}: ${m.text.slice(0, 600)}`)
     .join('\n')
 
