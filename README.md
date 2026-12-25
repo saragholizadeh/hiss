@@ -23,10 +23,15 @@ Made for developers who lose focus easily, with or without ADHD. It's a small he
 ## How it keeps you here while you wait
 
 - 🎲 **Bets.** Guess what Claude will do (see below). Waiting is easier when you want to know if you were right.
-- 🧠 **One small explanation.** When Claude changes something, a fast model (Haiku) says in simple words what is different now. These lines start with "About", like "About login.ts: ...". Everything else is a joke.
+- 🧠 **One small explanation.** When Claude changes something, a fast model (Haiku) says in simple words what is different now. These lines start with "About", like "About login.ts: ...".
+- 🔥 **It roasts your real code.** Claude opens a file? The cat finds a real thing in it, and it is not nice about it:
+  > Roast of checkout.ts: The comment says "dont touch, breaks on fridays". So it's not a bug, it's a schedule.
+
+  Want it all? Type `/hiss roast`. Your longest files, old TODOs, debug prints and commit messages get what they deserve:
+  > CartPage.tsx has 2890 lines. A cart should not need a warehouse.
 - 💬 **It talks back.** Type `/hiss what did Claude just change?`. Only you see the answer, so it doesn't fill up Claude's memory.
 - 😾 **It notices autopilot.** You approve a change in under 1.5 seconds, or say "ok" 3 times in a row? It will say something. It is proud of you when you say no or ask "why?".
-- 😈 **It roasts you the whole time.** Dark jokes about your code, your career and the prod server you are about to kill. When Claude thinks and the screen is quiet, it gets worse.
+- 😈 **It roasts you, too.** Dark jokes about your career and the prod server you are about to kill. When Claude thinks and the screen is quiet, it gets worse. You won't hear the same joke every day.
   > Claude is thinking. One of you should.
 
 ## 🎲 The bet game
@@ -59,7 +64,7 @@ Type `/hiss learn` inside a project. The cat then makes jokes and explanations a
 
 - It reads the top folder names and the start of these files, if you have them: `README.md`, `package.json`, `pyproject.toml`, `composer.json`, `go.mod`, `Cargo.toml`.
 - That text goes to Haiku through your own Claude account. The result is saved on your computer.
-- Nothing is read until you type the command. `/hiss forget` removes it.
+- It reads them only when you type the command. `/hiss forget` removes what it learned.
 - Changed the attitude or the README? Run `/hiss learn` again.
 
 ## 📊 Weekly report
@@ -96,14 +101,15 @@ Type `/config` and look for **hiss**:
 |---|---|---|
 | Attitude | `chill`, `sassy` (default), `savage` | How mean the cat is. Chill is kind. Sassy has dark humor about prod outages and AI taking your job. Savage has no mercy. |
 | Call me back | on (default) / off | The notification when Claude is done or needs you. |
-| Smart lines | on (default) / off | The Haiku explanations. They use a little of your Claude usage. |
+| Smart lines | on (default) / off | The Haiku explanations and roasts. They use a little of your Claude usage. |
 
 ## Is it safe?
 
 - Hiss only sees what happens inside Claude Code, and if your terminal window is in front or not. No mouse, no screen, no other apps.
 - To keep your place, it saves your last message (one short line) and file names on your computer. `/hiss forget` removes them.
 - Notifications never show your message or your code, because other people may see your screen.
-- With smart lines on, your last message (one short line) and parts of code changes and commands go to Haiku through your Claude account. Check that your company allows this.
+- With smart lines on, these things go to Haiku through your Claude account: your last message (one short line), parts of changes and commands, and parts of the code files Claude opens. Check that your company allows this.
+- `/hiss roast` sends facts from git: file names and sizes, TODO notes, some counts, and your last commit messages. Only when you type it.
 - If you ask the cat a question, your recent chat goes to Haiku too, even with smart lines off.
 - Before text goes to Haiku, Hiss tries to hide secrets like API keys. It may miss some.
 - It never blocks Claude or asks you to do anything. You can ignore it (it will notice, though).

@@ -21,6 +21,9 @@ function computer(on: On, options: { notify?: 'sent' | 'no-channel' | 'no-surfac
     programs: [] as string[][], // programs started
     aiCalls: 0,
     isToolOk: true,
+    toolResult: { result: {} } as Record<string, unknown>, // what a tool answers
+    git: (_args: string) => '', // what git answers
+    aiSaw: [] as string[], // what was sent to Haiku
     saved: new Map(Object.entries(options.saved ?? {})), // what the cat keeps on disk
   }
   on('store.get', (_, e) => ({ value: pc.saved.get(e.key) }))
@@ -38,7 +41,7 @@ function computer(on: On, options: { notify?: 'sent' | 'no-channel' | 'no-surfac
   on('state.get', { plugin: 'engine', key: 'focus' }, () => ({ value: { value: pc.focus as 'focused', version: 1 } }))
   on('prompt.read', () => ({ value: { text: pc.draft, cursor: 0 } }))
   on('prompt.submit', (_, e) => ({ text: e.text }))
-  on('tool.call', () => (pc.isToolOk ? { result: {} } : { result: {}, isError: true }) as never)
+  on('tool.call', () => (pc.isToolOk ? pc.toolResult : { result: {}, isError: true }) as never)
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('ui.notify', (_, e) => {
     if (options.notify && options.notify !== 'sent') return { value: { isSent: false, reason: options.notify } }
@@ -47,10 +50,12 @@ function computer(on: On, options: { notify?: 'sent' | 'no-channel' | 'no-surfac
   })
   on('process.run', (_, e) => {
     pc.programs.push([...e.argv])
-    return { value: { exitCode: options.programError ? 1 : 0, stdout: '', stderr: options.programError ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
+    const stdout = e.argv[0] === 'git' ? pc.git(e.argv.join(' ')) : ''
+    return { value: { exitCode: options.programError ? 1 : 0, stdout, stderr: options.programError ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  on('model.complete', () => {
+  on('model.complete', (_, e) => {
     pc.aiCalls += 1
+    pc.aiSaw.push(String((e as { prompt?: unknown }).prompt))
     return { value: (options.aiReply ? { isAnswered: true, text: options.aiReply } : { isAnswered: false, reason: 'empty-reply' }) as never }
   })
   return pc
@@ -356,22 +361,158 @@ test('desktop app: a hidden note in your message is not your words', async ($, o
   expect(await hiss($, 'where')).toContain('You asked: "fix the footer".')
 })
 
-test('a command that only reads gets a joke, a command that changes something gets an explanation', async ($, on) => {
+test('quiet about commands that only read, a real explanation for commands that change something', async ($, on) => {
   const pc = computer(on, { aiReply: 'You get one more package. Check who made it.' })
   await open($)
   await ask($, 'check the form')
+  const before = await says($)
   await pc.clock.advance(15 * SECOND)
-  await shell($, "grep -rn 'footer' src | head -5")
+  await shell($, 'ls src 2>/dev/null | head -5')
+  await shell($, 'cd "/my shop" && grep -rn footer src')
   await pc.clock.advance(5 * SECOND)
   expect(pc.aiCalls).toBe(0)
-  const text = await says($)
-  expect(banks.sassy.look.some(joke => text.includes(joke))).toBe(true)
+  expect(await says($)).toBe(before)
 
-  await pc.clock.advance(20 * SECOND)
-  await shell($, 'npm install zod')
+  await shell($, 'cd /shop && npm install zod')
   await pc.clock.advance(5 * SECOND)
   expect(pc.aiCalls).toBe(1)
-  expect(await says($)).toContain('About this command: You get one more package. Check who made it.')
+  expect(await says($)).toContain('About "npm install zod": You get one more package. Check who made it.')
+})
+
+test('background jobs and helper agents get no comments, and a job that still runs is no test result', async ($, on) => {
+  const pc = computer(on, { aiReply: 'Something happened.' })
+  await open($)
+  await ask($, 'fix the footer')
+  const before = await says($)
+  await pc.clock.advance(15 * SECOND)
+  pc.toolResult = { result: { backgroundTaskId: 'b1' }, text: 'Command running in background with ID: b1.' }
+  for (const command of ['node server.js', 'git push', 'npm test']) await $.tool.call({ tool: 'Bash', command, description: 'x', run_in_background: true })
+  pc.toolResult = { result: {} }
+  await $.tool.call({ tool: 'Bash', command: 'npm install zod', description: 'x', agentId: 'helper-1' } as never)
+  await pc.clock.advance(5 * SECOND)
+  expect(pc.aiCalls).toBe(0)
+  expect(await says($)).toBe(before)
+  expect(await hiss($, 'where')).not.toContain('Tests')
+})
+
+test('green tests are news only once, until they were red', async ($, on) => {
+  const pc = computer(on)
+  const isJoke = async (moment: 'testsPass' | 'testsFail') => {
+    const text = await says($)
+    return banks.sassy[moment].some(joke => text.includes(joke))
+  }
+  await open($)
+  await ask($, 'fix the footer')
+  await shell($, 'npm test')
+  expect(await isJoke('testsPass')).toBe(true)
+
+  await ask($, 'now the header')
+  for (let i = 0; i < 10; i++) await shell($, 'npm test')
+  expect(await isJoke('testsPass')).toBe(false) // 10 more green runs: not a word
+
+  pc.isToolOk = false
+  await shell($, 'npm test')
+  expect(await isJoke('testsFail')).toBe(true)
+  pc.isToolOk = true
+  await shell($, 'npm test')
+  expect(await isJoke('testsPass')).toBe(true)
+})
+
+const CART = `export function total(cart) {\n${'  if (cart.items) {\n'.repeat(20)}  // TODO: remove this before 2019 sk-abc123\n}\n`
+const readFile = ($: Engine, pc: ReturnType<typeof computer>, path: string) => {
+  pc.toolResult = { result: { type: 'text', file: { content: CART } } }
+  return $.tool.call({ tool: 'Read', file_path: path })
+}
+
+test('Claude opens a file: a roast now, one more while Claude is thinking, and no secrets sent', async ($, on) => {
+  const pc = computer(on, { aiReply: 'A TODO from 2019. It has seen three CEOs.\n20 ifs for one cart. Bring a map.' })
+  await open($)
+  await ask($, 'fix the total')
+  await $.session.state({ status: 'busy' })
+  await readFile($, pc, '/shop/src/cart.ts')
+  await pc.clock.advance(5 * SECOND)
+  expect(await says($)).toContain('Roast of cart.ts: A TODO from 2019. It has seen three CEOs.')
+  expect(pc.aiSaw[0]).toContain('remove this before 2019 [hidden]')
+
+  // The second one comes later, between the other jokes. It needs no new AI call.
+  const heard = new Set<string>()
+  for (let i = 0; i < 25; i++) {
+    await pc.clock.advance(30 * SECOND)
+    heard.add(await says($))
+  }
+  expect([...heard].filter(text => text.includes('Roast of cart.ts: 20 ifs for one cart.')).length).toBe(1)
+  await readFile($, pc, '/shop/src/cart.ts') // the same file again: no second roast
+  await pc.clock.advance(5 * SECOND)
+  expect(pc.aiCalls).toBe(1)
+})
+
+// Claude is done before the roast is ready, so you hear it with one of your next messages.
+async function hearLateRoast($: Engine, pc: ReturnType<typeof computer>) {
+  await open($)
+  await ask($, 'what does the cart do?')
+  await readFile($, pc, '/shop/src/cart.ts')
+  await finish($)
+  await pc.clock.advance(5 * SECOND)
+  expect(await says($)).not.toContain('Roast of') // the "done" line stays
+  for (let i = 0; i < 40; i++) {
+    await ask($, `question ${i}`)
+    if ((await says($)).includes('Roast of cart.ts: A TODO from 2019. It has seen three CEOs.')) return
+  }
+  throw new Error('no roast in 40 messages')
+}
+
+test('a quick turn: the roast comes with a later message, and stays long enough to read it', async ($, on) => {
+  await hearLateRoast($, computer(on, { aiReply: 'A TODO from 2019. It has seen three CEOs.' }))
+  await finish($)
+  expect(await says($)).toContain('Roast of cart.ts')
+})
+
+test('a roast is on screen and Claude asks you something: the question wins', async ($, on) => {
+  await hearLateRoast($, computer(on, { aiReply: 'A TODO from 2019. It has seen three CEOs.' }))
+  await finish($, 5 * SECOND, undefined, 'Which tax do you want?')
+  expect(await says($)).toContain('Claude asked you something. Next: answer it.')
+})
+
+test('a roast never hides that Claude needs you, and a real change comes before the next roast', async ($, on) => {
+  const pc = computer(on, { aiReply: 'The total is now correct. Check the tax.' })
+  await open($)
+  await ask($, 'fix the total')
+  await readFile($, pc, '/shop/src/cart.ts')
+  await finish($, 5 * SECOND, undefined, 'Which tax do you want?')
+  await pc.clock.advance(5 * SECOND)
+  expect(pc.aiCalls).toBe(1)
+  const shown = await says($)
+  expect(banks.sassy.question.some(joke => shown.includes(joke))).toBe(true)
+
+  await ask($, 'the normal one')
+  await pc.clock.advance(60 * SECOND)
+  await readFile($, pc, '/shop/src/tax.ts')
+  await pc.clock.advance(12 * SECOND)
+  await $.tool.call({ tool: 'Edit', file_path: '/shop/src/tax.ts', old_string: 'return price * 1.19 // old tax', new_string: 'return price * tax(country)' })
+  await pc.clock.advance(5 * SECOND)
+  expect(await says($)).toContain('About tax.ts: The total is now correct.')
+})
+
+test('/hiss roast uses real facts from git, and says so when there is no code', async ($, on) => {
+  const roasts = ['one', 'two', 'three', 'four', 'five'].map(n => `Roast number ${n}. It is about your code.`)
+  const pc = computer(on, { aiReply: roasts.join('\n') })
+  await open($)
+  expect(await hiss($, 'roast')).toContain('Nothing to roast')
+  expect(pc.aiCalls).toBe(0) // no code, so nothing is sent
+
+  pc.git = args =>
+    args.includes('grep -c') ? 'src/cart.ts:900\nsrc/a:b.ts:12\nREADME.md:80\nnode_modules/x.js:9000\n'
+    : args.includes('TODO') ? 'TODO: remove this before 2019\n'
+    : args.includes(' log ') ? 'fix\nfix\nadd the cart page with a long message\n' : ''
+  const text = await hiss($, 'roast')
+  expect(text).toContain('- Roast number four')
+  expect(text).not.toContain('Roast number five') // kept for later
+  const facts = pc.aiSaw[0] ?? ''
+  expect(facts).toContain('2 code files, 912 lines together')
+  expect(facts).toContain('cart.ts (900 lines)')
+  expect(facts).toContain('"TODO: remove this before 2019"')
+  expect(facts).toContain('"fix" (2 times)')
+  expect(facts).not.toContain('9000')
 })
 
 test('files in a temp folder are not your project', async ($, on) => {

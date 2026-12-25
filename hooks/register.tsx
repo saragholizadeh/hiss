@@ -6,8 +6,10 @@ import type { EngineInterface, Register } from 'claude-code'
 
 import type { CatState, Mood } from '../types'
 import { catRows } from './cat'
-import { commandMoment, pickLine, setOwnLines, type Attitude, type Moment } from './lines'
-import { cleanLine, describeEdit, isOnlyReading, isScratch, smartLine, systemPrompt, type Change } from './smart'
+import { commandMoment, commandName } from './command'
+import { addRoasts, dropRoasts, pickLine, setOwnLines, setTold, toldJokes, type Attitude, type Moment } from './lines'
+import { codeFacts, parseRoasts, roastPrompt, seenCode } from './roast'
+import { cleanLine, describeEdit, isScratch, smartLine, systemPrompt, type Change } from './smart'
 import { chatPrompt, chatSystem } from './chat'
 import { aboutText, collectFacts, learnSystem, parseProject, projectKey, type Project } from './project'
 import { asScore, describeBets, filesText, isTestCommand, isWin, scoreText, takeBets, testResult, type Bets } from './bet'
@@ -34,6 +36,10 @@ const BREAK_MS = 10 * 60_000
 const YES_LIMIT = 3
 // At most one smart (Haiku) line every 20 seconds, to keep it cheap.
 const SMART_GAP_MS = 20_000
+// A roast of a file Claude opened comes at most every 40 seconds.
+const ROAST_GAP_MS = 40_000
+// Haiku writes this many roasts per file: one for now, the others for later.
+const FILE_ROASTS = 3
 // After a smart line (or a bet result), the "done" line waits this long, so you have time to read it.
 const SMART_READ_MS = 20_000
 // Your window was in the back longer than this = you left, so the cat says where you were.
@@ -60,11 +66,20 @@ const READ_TOOLS = ['Read', 'Grep', 'Glob']
 // On Windows, Claude can run commands with PowerShell instead of Bash.
 const SHELL_TOOLS = ['Bash', 'PowerShell']
 
-const shortCmd = (cmd: string) => (cmd.length > 30 ? cmd.slice(0, 30) + '…' : cmd)
-
 // Changes the face and the line in one go.
-function say($: EngineInterface, attitude: Attitude, mood: Mood, moment: Moment, fill = {}) {
-  return update($, cat, () => ({ mood, line: pickLine(attitude, moment, fill) }))
+// Returns false if there was no fresh joke: then the old line stays.
+async function say($: EngineInterface, attitude: Attitude, mood: Mood, moment: Moment, fill = {}) {
+  const line = pickLine(attitude, moment, fill)
+  if (line) await update($, cat, () => ({ mood, line }))
+  // A roast of your code needs time to read, so the "done" line waits.
+  if (line.startsWith('Roast of')) smartShownAt = await $.clock.now()
+  return line !== ''
+}
+
+// Remembers which jokes you know, so you don't hear them again tomorrow.
+async function saveTold($: EngineInterface) {
+  setTold(await $.store.get('told'), await $.clock.now())
+  await $.store.set('told', toldJokes())
 }
 
 // Shows a line with a face (used for results that should stay on screen).
@@ -105,6 +120,9 @@ let attitude: Attitude = 'sassy' // how mean the cat is
 let canCall = true // the "Call me back" setting
 let work: Work = emptyWork()
 let projectRoot = ''
+let lastTests: 'pass' | 'fail' | undefined // the last test result the cat talked about
+const roasted = new Set<string>() // files that got their roast already
+let said: string[] = [] // the last roasts, so Haiku finds new ideas
 let betNews = '' // this turn's bet results, so the reminder doesn't hide them
 let leftAt = 0 // when your window went to the back (0 = you are here)
 let isIdle = true
@@ -214,10 +232,11 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     const root = projectRoot = await $.session.root()
     useProject(((await $.store.get(projectKey(root))) as Project | undefined) ?? null)
+    await saveTold($)
     await $.command.register({
       name: 'hiss',
       description: 'Where was I? Type "/hiss where". Or ask the cat a question.',
-      argumentHint: 'where | <question> | learn | forget | week | last week | test',
+      argumentHint: 'where | roast | <question> | learn | forget | week | last week | test',
       immediate: true, // answer now, also while Claude is working
     })
 
@@ -263,26 +282,32 @@ export const register: Register = (on, options) => {
         isAsking = true
         try {
           // Mask secrets (API keys, tokens) before the text leaves this machine.
-          const prompt = await $.session.redact(`${aboutText(project)}THE DEVELOPER ASKED: ${work.asked || '(unknown)'}\n\n${job.diff}`)
+          const task = job.isRoast ? '' : `THE DEVELOPER ASKED: ${work.asked || '(unknown)'}\n\n`
+          const prompt = await $.session.redact(aboutText(project) + task + job.diff)
           const reply = await $.model.complete({
             model: 'haiku',
-            system: systemPrompt(attitude),
+            system: job.isRoast ? roastPrompt(attitude, FILE_ROASTS, said) : systemPrompt(attitude),
             prompt,
             maxTokens: 300,
             effort: 'low',
             timeoutMs: 10_000,
           })
           // Drop the answer if you already started a new turn: it would be about old work.
-          // Also drop it if the reminder is on screen: that one matters more.
-          const isRecapFresh = (await $.clock.now()) - recapAt < SMART_READ_MS
-          if (reply.isAnswered && job.turn === turnNumber && !isRecapFresh) {
-            const line = smartLine(job.about, reply.text)
-            if (line) {
-              await update($, cat, () => ({ mood: 'watching', line }))
-              smartShownAt = lastTalkAt = await $.clock.now()
-              await bump($, 'smartLines')
-            }
-          }
+          if (!reply.isAnswered || job.turn !== turnNumber) return
+          let line = ''
+          if (job.isRoast) {
+            const lines = parseRoasts(reply.text).map(roast => `Roast of ${job.about}: ${roast}`)
+            said = [...said, ...lines].slice(-6)
+            // Claude is done or needs you? A joke must not hide that, so it waits.
+            if (work.status === 'working') line = lines.shift() ?? ''
+            addRoasts(lines)
+          } else line = smartLine(job.about, reply.text)
+          // The reminder is on screen: that one matters more.
+          const now = await $.clock.now()
+          if (!line || now - recapAt < SMART_READ_MS) return
+          await showLine($, job.isRoast ? 'smug' : 'watching', line)
+          smartShownAt = lastTalkAt = now
+          if (!job.isRoast) await bump($, 'smartLines')
         } finally {
           isAsking = false
         }
@@ -343,9 +368,12 @@ export const register: Register = (on, options) => {
       yesStreak = 0
     }
 
-    if (wasOnBreak) await say($, attitude, 'smug', 'welcomeBack')
-    else if (Math.random() < BET_INVITE_CHANCE) await say($, attitude, 'smug', 'betInvite')
-    else await say($, attitude, 'watching', 'start')
+    // The first one that has a fresh joke wins. No joke left? Then something useful.
+    const isSaid = (wasOnBreak && (await say($, attitude, 'smug', 'welcomeBack')))
+      || (Math.random() < BET_INVITE_CHANCE && (await say($, attitude, 'smug', 'betInvite')))
+      || (await say($, attitude, 'watching', 'start'))
+      || (await say($, attitude, 'watching', 'thinking'))
+    if (!isSaid && work.asked) await showLine($, 'watching', `Claude is working on: "${work.asked}".`)
     return next(e)
   })
 
@@ -384,11 +412,13 @@ export const register: Register = (on, options) => {
   on('tool.call', async ($, e, next) => {
     const now = await $.clock.now()
     const tool = String(e.tool)
-    const input = e as { file_path?: string; notebook_path?: string; path?: string; command?: string }
+    const input = e as { file_path?: string; notebook_path?: string; path?: string; command?: string; run_in_background?: boolean }
     const file = shortName(input.file_path ?? input.notebook_path ?? input.path ?? '')
     const isEdit = EDIT_TOOLS.includes(tool) && !isScratch(input.file_path ?? input.notebook_path ?? '', projectRoot)
     const isShell = SHELL_TOOLS.includes(tool)
     const isTest = isShell && !!input.command && isTestCommand(input.command)
+    // Helper agents and background jobs do their own thing: no comments about them.
+    const isAside = e.agentId !== undefined || input.run_in_background === true
 
     // Runs the tool, then notes what really happened (you can still say no to a change).
     let tests: 'pass' | 'fail' | undefined
@@ -396,7 +426,9 @@ export const register: Register = (on, options) => {
       const ran = await next(e)
       const isOk = ran.deny === undefined && ran.isError !== true
       const path = input.file_path ?? input.notebook_path
-      if (isTest && ran.deny === undefined) {
+      // Still running in the background: no result yet.
+      const isRunning = (ran.result as { backgroundTaskId?: string } | undefined)?.backgroundTaskId !== undefined
+      if (isTest && ran.deny === undefined && !isRunning) {
         tests = testResult(input.command ?? '', isOk, (ran as { text?: string }).text ?? '')
         if (tests) work.tests = tests
         else delete work.tests
@@ -404,6 +436,7 @@ export const register: Register = (on, options) => {
       if (isEdit && isOk && path) {
         if (!work.files.includes(path)) work.files.push(path)
         delete work.tests // the code changed, so the old test result means nothing
+        dropRoasts(`Roast of ${file}:`) // and the old jokes about it may be wrong
       }
       return ran
     }
@@ -427,33 +460,40 @@ export const register: Register = (on, options) => {
     }
 
     // Put this change in the "to look at" slot for Haiku (the newest change wins).
-    if (isSmart && now - lastSmartAt > SMART_GAP_MS) {
+    if (isSmart && !isAside && now - lastSmartAt > SMART_GAP_MS) {
       const diff = isEdit || isShell ? describeEdit(tool, e as Record<string, unknown>) : null
       if (diff) {
-        pending = { about: file || 'this command', diff: file ? `File: ${file}\n${diff}` : diff, turn: turnNumber }
+        pending = { about: file || commandName(input.command ?? ''), diff: file ? `File: ${file}\n${diff}` : diff, turn: turnNumber }
         lastSmartAt = now
       }
     }
 
-    if (now - lastTalkAt > QUIET_MS) {
-      if (isEdit) {
-        await say($, attitude, 'watching', 'edit', { file })
-        lastTalkAt = now
-      } else if (isShell && input.command) {
-        const moment = isOnlyReading(input.command) ? 'look' : commandMoment(input.command, new Date(now).getDay() === 5)
-        await say($, attitude, 'surprised', moment, { cmd: shortCmd(input.command) })
-        lastTalkAt = now
-      } else if (READ_TOOLS.includes(tool) && file) {
-        await say($, attitude, 'smug', 'read', { file })
-        lastTalkAt = now
-      }
+    // No joke if Haiku says something real about it in a moment.
+    if (!isAside && !pending && now - lastTalkAt > QUIET_MS) {
+      const moment = isEdit ? 'edit'
+        : isShell && input.command ? commandMoment(input.command, new Date(now).getDay() === 5)
+        : READ_TOOLS.includes(tool) && file && !isSmart ? 'read' : null
+      if (moment && (await say($, attitude, 'watching', moment, { file, cmd: commandName(input.command ?? '', moment) }))) lastTalkAt = now
     }
 
     // Run the tool. If you had to approve it, judge how you answered.
     answeredAfterMs = null
     const ran = await run()
-    // The tests are done: that always deserves a comment (your bet gets its own one below).
-    if (tests && !bets?.tests && answeredAfterMs === null) {
+    // Claude opened a file: roast what is really in it (once per file).
+    if (isSmart && !isAside && !pending && now - lastSmartAt > ROAST_GAP_MS) {
+      const seen = seenCode(input, ran, projectRoot)
+      const about = shortName(seen?.path ?? '')
+      if (seen && !roasted.has(about)) {
+        roasted.add(about)
+        pending = { about, diff: `File: ${about}\n${seen.code}`, turn: turnNumber, isRoast: true }
+        // You need to know about a real change more than you need a joke, so it waits only half the time.
+        lastSmartAt = now - SMART_GAP_MS / 2
+      }
+    }
+    // The tests are done: only news if the result changed (your bet gets its own line below).
+    const isNewResult = tests !== undefined && tests !== lastTests
+    if (tests) lastTests = tests
+    if (isNewResult && !isAside && !bets?.tests && answeredAfterMs === null) {
       const isGreen = tests === 'pass'
       await say($, attitude, isGreen ? 'smug' : 'angry', isGreen ? 'testsPass' : 'testsFail')
       lastTalkAt = await $.clock.now()
@@ -502,6 +542,7 @@ export const register: Register = (on, options) => {
     if (e.agentId !== undefined) return next(e)
     const now = await $.clock.now()
     lastTurnEndedAt = now
+    await saveTold($)
 
     work.status = e.reason !== 'answer' ? 'stopped' : isQuestion(e.answer) ? 'question' : 'done'
     const moment = work.status === 'question' ? 'question' : e.durationMs > LONG_TURN_MS ? 'longDone' : 'done'
@@ -534,9 +575,12 @@ export const register: Register = (on, options) => {
       return next(e)
     }
 
-    // A smart line (or a bet result) just appeared: keep it on screen so you can read it.
-    if (now - smartShownAt < SMART_READ_MS) return next(e)
-    await say($, attitude, 'smug', moment)
+    // An explanation, a roast or a bet result just appeared: keep it on screen so you can read it.
+    // Only a question for you is more important.
+    const isReading = now - smartShownAt < SMART_READ_MS
+    if (isReading && moment !== 'question') return next(e)
+    // The reminder has your bet result and the next step. It also helps when there is no fresh joke.
+    if (isReading || !(await say($, attitude, 'smug', moment))) await showRecap($, 'smug')
     return next(e)
   })
 
@@ -546,7 +590,7 @@ export const register: Register = (on, options) => {
     const question = e.args.trim()
     if (!question) {
       await update($, cat, () => ({ mood: 'smug', line: 'Lost? Type /hiss where. Or ask me: /hiss what did Claude just do?' }))
-      return { text: 'Try: /hiss where  or  /hiss what did Claude just change?  or  /hiss learn  or  /hiss week  or  /hiss test', isTextDisplayOnly: true as const }
+      return { text: 'Try: /hiss where  or  /hiss roast  or  /hiss what did Claude just change?  or  /hiss learn  or  /hiss week  or  /hiss test', isTextDisplayOnly: true as const }
     }
 
     // Where was I? Your last task and one next step. No AI needed.
@@ -563,10 +607,42 @@ export const register: Register = (on, options) => {
       const root = await $.session.root()
       await $.store.delete(projectKey(root))
       await $.store.delete(workKey(root))
+      dropRoasts()
       work = emptyWork()
       useProject(null)
       await showLine($, 'sleepy', 'Project? What project?')
       return { text: 'Hiss forgot this project.', isTextDisplayOnly: true as const }
+    }
+
+    // Roast the whole codebase: real facts from git, jokes from Haiku.
+    if (/^roast\b/i.test(question)) {
+      const fail = async (text: string) => {
+        await showLine($, 'sleepy', text)
+        return { text, isTextDisplayOnly: true as const }
+      }
+      if (!isSmart) return await fail('Turn on "Smart lines" first: a roast uses Haiku.')
+      await showLine($, 'watching', 'Looking at your code. Oh no.')
+      holdLine(await $.clock.now())
+      const root = await $.session.root()
+      const facts = await codeFacts($, root)
+      if (!facts) return await fail('I found no code in git here. Nothing to roast. That is a roast too.')
+      const reply = await $.model.complete({
+        model: 'haiku',
+        system: roastPrompt(attitude, 8, said),
+        prompt: await $.session.redact(facts),
+        maxTokens: 1200,
+        effort: 'low',
+        timeoutMs: 40_000,
+      })
+      if (!reply.isAnswered) return await fail('Haiku did not answer. Try again.')
+      const roasts = parseRoasts(reply.text)
+      if (!roasts.length) return await fail('I found nothing to roast. Clean code. Disgusting.')
+      said = roasts.slice(-6)
+      // You see 4 now. The cat tells the others later.
+      addRoasts(roasts.slice(4).map(line => `Roast of your code: ${line}`))
+      await showLine($, 'smug', roasts[0]!)
+      holdLine(await $.clock.now())
+      return { text: `🔥 Your codebase, roasted:\n\n${roasts.slice(0, 4).map(line => `- ${line}`).join('\n')}`, isTextDisplayOnly: true as const }
     }
 
     // Try the notification now, without waiting for Claude.

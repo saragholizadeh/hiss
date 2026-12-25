@@ -1,10 +1,11 @@
 // The "smart line": Haiku looks at one change Claude made and says in simple words what is different now.
 
 import { isTestCommand } from './bet'
+import { isOnlyReading } from './command'
 import { tone, type Attitude } from './lines'
 
 // What we send to Haiku about one edit or command, and what the line is about ("login.ts").
-export type Change = { about: string; diff: string; turn: number }
+export type Change = { about: string; diff: string; turn: number; isRoast?: boolean }
 
 // Keep requests small (cheap and fast). Big edits are cut.
 const MAX_DIFF_CHARS = 2500
@@ -28,30 +29,6 @@ export function systemPrompt(attitude: Attitude): string {
   ].join('\n')
 }
 
-// Commands that only look at things.
-const LOOKS = new Set(
-  'ls dir tree cat type head tail less more grep egrep rg findstr find fd wc sort uniq cut tr awk sed jq echo printf pwd cd which where file stat du df diff cmp test true sleep date basename dirname gc gci sls'.split(' '),
-)
-const GIT_LOOKS = new Set('status log diff show blame grep ls-files rev-parse describe shortlog reflog fetch'.split(' '))
-// Words around a command that do nothing alone: "for f in ...", "do", "xargs", "NAME=value".
-const GLUE = /^(\s*(for\s.*|do|done|if|then|else|elif|fi|while|until|[{}()!]|xargs(\s+-\S+)*|time|\w+=\S*)(\s+|$))+/
-
-// Does this command change nothing? Then there is nothing to explain.
-export function isOnlyReading(command: string): boolean {
-  const plain = command
-    .replace(/'[^']*'|"[^"]*"/g, 'x')
-    .replace(/\d?>\s*(&\d|\/dev\/null|\$null|nul\b)/gi, '')
-    .replace(/\bgit(\s+(-[Cc]\s+\S+|--[\w-]+(=\S+)?))+/g, 'git')
-  // It writes to a file, edits a file, or deletes.
-  if (/>|\bsed\b[^|;&]*\s-i|-delete\b|-exec(dir)?\s+(rm|mv)\b/.test(plain)) return false
-  const parts = plain.split(/[;|&\n]+/).map(part => part.replace(GLUE, '').trim()).filter(Boolean)
-  return parts.length > 0 && parts.every(part => {
-    const [first = '', second = ''] = part.toLowerCase().split(/\s+/)
-    if (first === 'git') return GIT_LOOKS.has(second)
-    return LOOKS.has(first) || /^(get|select|where|sort|measure|format|test|resolve)-/.test(first) // PowerShell
-  })
-}
-
 // Claude keeps its own notes and test scripts in a temp folder. They are not your project.
 export function isScratch(path: string, root: string): boolean {
   const clean = (p: string) => p.replace(/\\/g, '/').toLowerCase()
@@ -69,7 +46,7 @@ export function describeEdit(tool: string, input: Record<string, unknown>): stri
     diff = `+ NEW FILE CONTENT:\n${str(input.content)}`
   } else if (tool === 'Bash' || tool === 'PowerShell') {
     const cmd = str(input.command)
-    if (!cmd.trim() || isOnlyReading(cmd) || isTestCommand(cmd)) return null
+    if (!cmd.trim() || isOnlyReading(cmd) || isTestCommand(cmd) || /\bgit\s+(commit|push)\b/.test(cmd)) return null
     return `COMMAND THE AI IS RUNNING:\n${cmd.slice(0, MAX_DIFF_CHARS)}`
   } else if (tool === 'MultiEdit' && Array.isArray(input.edits)) {
     diff = input.edits

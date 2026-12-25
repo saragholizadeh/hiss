@@ -1,6 +1,6 @@
 {
   "name": "hiss",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Claude codes, you drift off, the cat brings you back. A pixel cat that calls you when Claude needs you and reminds you where you were.",
   "author": {
     "name": "saragholizadeh"
@@ -28,7 +28,7 @@
     "smart": {
       "type": "boolean",
       "title": "Smart lines",
-      "description": "Let a small AI model (Haiku) explain the one interesting thing in each change. Uses a little of your Claude usage.",
+      "description": "Let a small AI model (Haiku) explain what changed and roast your real code. Uses a little of your Claude usage.",
       "default": true
     }
   }

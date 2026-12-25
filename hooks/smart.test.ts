@@ -1,21 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { ownWords, savedWork } from './recap'
-import { isOnlyReading, isScratch, smartLine } from './smart'
-
-test('the cat knows which commands only read', () => {
-  const reads = [
-    "grep -n 'a > b' x.log | sort -rn | head -6", 'git status --short && git log --oneline -5', 'git -C shop diff --stat main..dev -- src',
-    'ls -R src/core; wc -l src/*/*.ts 2>/dev/null', "sed -n '180,222p' cart.ts", 'for f in a b; do sed -n 1,5p $f; done',
-    'cd shop && cat package.json 2>&1 | head -3', 'find . -name "*.ts" | xargs grep -l cart', 'Get-ChildItem src | Select-Object -First 5',
-  ]
-  const changes = [
-    'npm install zod', "sed -i 's/a/b/' cart.ts", 'echo hi > a.txt', 'git push', 'git status && git commit -m x', 'rm -rf dist',
-    'find . -name "*.log" -delete', 'docker compose down -v', 'ls && node migrate.js', 'Remove-Item dist', '',
-  ]
-  expect(reads.filter(c => !isOnlyReading(c))).toEqual([])
-  expect(changes.filter(isOnlyReading)).toEqual([])
-})
+import { isScratch, smartLine } from './smart'
 
 test('an explanation is complete and useful, or the cat says nothing', () => {
   expect(smartLine('login.ts', 'The login now checks the password.')).toBe('About login.ts: The login now checks the password.')

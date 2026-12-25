@@ -1,11 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
-import { isTestCommand } from './bet'
-import { banks, commandMoment, pickLine, type Attitude } from './lines'
+import { addRoasts, banks, dropRoasts, pickLine, setTold, toldJokes, type Attitude } from './lines'
 
 // The placeholders each moment can fill in. Any other one would show up as "{file}" on screen.
 const FILLS: Record<string, string[]> = {
-  edit: ['{file}'], read: ['{file}'], bash: ['{cmd}'], remove: ['{cmd}'], yesStreak: ['{n}'],
+  edit: ['{file}'], read: ['{file}'], remove: ['{cmd}'], yesStreak: ['{n}'],
   betPlaced: ['{bet}'], betWin: ['{bet}', '{score}'], betLose: ['{bet}', '{actual}', '{score}'],
 }
 
@@ -24,29 +23,49 @@ test('every joke fits in the bubble, is told once, and has only placeholders tha
   expect(problems).toEqual([])
 })
 
-test('the same joke does not come twice in a row', () => {
-  for (const attitude of ['sassy', 'savage'] as Attitude[]) {
+const DAY = 24 * 60 * 60 * 1000
+
+test('you hear a joke once in 3 days, also in a new session', () => {
+  setTold({}, 100 * DAY)
+  const jokes = banks.sassy.thinking.map(() => pickLine('sassy', 'thinking'))
+  expect(new Set(jokes).size).toBe(banks.sassy.thinking.length)
+  expect(pickLine('sassy', 'thinking')).toBe('') // all told: quiet is better than the same joke again
+
+  const saved = toldJokes()
+  expect(JSON.stringify(saved)).not.toContain('Claude') // only short codes, no text
+  setTold(saved, 102 * DAY)
+  expect(pickLine('sassy', 'thinking')).toBe('')
+  setTold(saved, 104 * DAY)
+  expect(pickLine('sassy', 'thinking')).not.toBe('')
+})
+
+test('news always gets a line, but never the same one twice in a row', () => {
+  for (const attitude of ['chill', 'sassy', 'savage'] as Attitude[]) {
     let last = ''
-    for (let i = 0; i < 200; i++) {
-      const line = pickLine(attitude, 'thinking')
-      if (line === last) throw new Error(`twice in a row: ${line}`)
+    for (let i = 0; i < 100; i++) {
+      const line = pickLine(attitude, 'testsFail')
+      if (!line || line === last) throw new Error(`${attitude}: "${line}" after "${last}"`)
       last = line
     }
   }
 })
 
-test('a command with a $ sign is shown as it is', () => {
-  expect(pickLine('chill', 'remove', { cmd: "rm $& $'x'" })).toContain("rm $& $'x'")
+test('a roast of your code is told once, and never after the file changed', () => {
+  for (const _ of banks.savage.thinking) pickLine('savage', 'thinking') // use up the normal jokes
+  addRoasts(['Roast of cart.ts: 9 ifs.', 'Roast of login.ts: 2 TODOs.'])
+  dropRoasts('Roast of cart.ts:')
+  expect(pickLine('savage', 'thinking')).toBe('Roast of login.ts: 2 TODOs.')
+  expect(pickLine('savage', 'thinking')).toBe('')
 })
 
-test('commands get the right joke', () => {
-  expect(isTestCommand('node --test login.test.ts')).toBe(true)
-  expect(isTestCommand('node server.js')).toBe(false)
-  expect(commandMoment('git add . && git commit -m "x" && git push', false)).toBe('push')
-  expect(commandMoment('git push', true)).toBe('pushFriday')
-  expect(commandMoment('git commit -m "rm old code"', false)).toBe('commit')
-  expect(commandMoment('npm install left-pad', false)).toBe('install')
-  expect(commandMoment('cd build && rm -rf dist', false)).toBe('remove')
-  expect(commandMoment('Remove-Item dist -Recurse', false)).toBe('remove') // Windows
-  expect(commandMoment('npm run format', false)).toBe('bash')
+test('a waiting roast is told soon after you send a message, but it never replaces the "done" line', () => {
+  setTold({}, 200 * DAY)
+  addRoasts(['Roast of cart.ts: 9 ifs. Bring a map.'])
+  const isRoast = (line: string) => line.startsWith('Roast of')
+  expect(banks.sassy.done.map(() => pickLine('sassy', 'done')).filter(isRoast)).toEqual([])
+  expect(banks.sassy.start.slice(5).map(() => pickLine('sassy', 'start')).filter(isRoast).length).toBe(1)
+})
+
+test('a command with a $ sign is shown as it is', () => {
+  expect(pickLine('chill', 'remove', { cmd: "rm $& $'x'" })).toContain("rm $& $'x'")
 })
