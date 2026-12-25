@@ -12,7 +12,7 @@ import { chatPrompt, chatSystem } from './chat'
 import { aboutText, collectFacts, learnSystem, parseProject, projectKey, type Project } from './project'
 import { asScore, describeBets, filesText, isTestCommand, isWin, scoreText, takeBets, testResult, type Bets } from './bet'
 import { callPerson } from './call'
-import { emptyWork, recapText, savedWork, shortAsk, shortName, workKey, type Work } from './recap'
+import { emptyWork, isQuestion, recapText, savedWork, shortAsk, shortName, workKey, type Work } from './recap'
 import { asWeek, lastWeekKey, plainVerdict, weekKey, weekPrompt, weekSystem, weekTable, type WeekField } from './week'
 
 // The cat's state lives in $.state, so it survives a reload of the mod.
@@ -39,12 +39,12 @@ const SMART_READ_MS = 20_000
 // Your window was in the back longer than this = you left, so the cat says where you were.
 const LEFT_MS = 60_000
 // Your window is in front, but you do nothing: the cat waits this long before it calls you.
-const CALL_ANSWER_MS = 60_000 // Claude is stuck until you answer
-const CALL_DONE_MS = 3 * 60_000 // Claude is done (you may still be reading)
+const CALL_ANSWER_MS = 30_000 // Claude needs something from you
+const CALL_DONE_MS = 2 * 60_000 // Claude is done (you may still be reading)
 // Back this soon after a call = the call worked.
 const COMEBACK_MS = 2 * 60_000
 // What Claude can wait for that really needs you (a menu you opened yourself does not).
-const NEEDS_YOU = ['permission prompt', 'input needed', 'sandbox request']
+const NEEDS_YOU = ['permission prompt', 'input needed', 'sandbox request', 'goal proposal', 'worker request']
 // Messages that come from you: the terminal, your phone, the desktop app, or an app that doesn't say.
 const FROM_YOU = ['composer', 'bridge', 'sdk', 'unclassified']
 // When you don't bet, the cat invites you to, about 1 time in 4.
@@ -129,28 +129,31 @@ const showRecap = async ($: EngineInterface, mood: Mood, hello = '', joke = '') 
   holdLine(recapAt)
 }
 
+const needsYou = () => work.status === 'waiting' || work.status === 'question'
+const waitMs = () => (needsYou() ? CALL_ANSWER_MS : CALL_DONE_MS)
+
 const callNow = async ($: EngineInterface) => {
   callAt = 0
   if (!(await $.session.surfaces()).length) return // no screen, so nobody to call
-  const isWaiting = work.status === 'waiting'
+  const isWaiting = needsYou()
   const joke = pickLine(attitude, isWaiting ? 'callAnswer' : 'callDone')
   await showRecap($, 'angry', '', joke) // it is on screen when you come back
   const now = await $.clock.now()
-  const isSent = await callPerson($, `${isWaiting ? 'Claude needs your answer.' : 'Claude is done.'} ${joke}`)
+  const { isSent } = await callPerson($, `${isWaiting ? 'Claude needs your answer.' : 'Claude is done.'} ${joke}`)
   if (!isSent) return
   calledAt = now
   await bump($, 'calls')
 }
 
 // Claude is done or needs you. In another window: call now. Else give you some time first.
-const planCall = async ($: EngineInterface, waitMs: number) => {
+const planCall = async ($: EngineInterface) => {
   hasNews = false
   // One call until you are back: many calls would only be noise.
   if (!canCall || calledAt) return
   const focus = await $.state.get({ plugin: 'engine', key: 'focus' } as const)
   if (focus.value === 'blurred') return callNow($)
   draft = (await $.prompt.read()).text
-  callAt = (await $.clock.now()) + waitMs
+  callAt = (await $.clock.now()) + waitMs()
 }
 
 // You are here again: the window is in front, or you sent a message or an answer.
@@ -213,7 +216,8 @@ export const register: Register = (on, options) => {
     await $.command.register({
       name: 'hiss',
       description: 'Where was I? Type "/hiss where". Or ask the cat a question.',
-      argumentHint: 'where | <question> | learn | forget | week | last week',
+      argumentHint: 'where | <question> | learn | forget | week | last week | test',
+      immediate: true, // answer now, also while Claude is working
     })
 
     // Were you working here before? Then your last task is a better hello than a joke.
@@ -245,7 +249,7 @@ export const register: Register = (on, options) => {
       if (text === draft) return callNow($)
       // You typed something, so you are here. Look again later.
       draft = text
-      callAt = (await $.clock.now()) + CALL_DONE_MS
+      callAt = (await $.clock.now()) + waitMs()
     })
 
     // Every 2 seconds: if a change is waiting, ask Haiku about it.
@@ -355,14 +359,14 @@ export const register: Register = (on, options) => {
     isIdle = e.status === 'idle'
     if (e.status === 'waiting' && NEEDS_YOU.includes(e.waitingFor ?? '')) {
       work.status = 'waiting'
-      await planCall($, CALL_ANSWER_MS)
+      await planCall($)
     } else if (e.status === 'busy') {
       callAt = 0
       if (wasWaiting) {
         work.status = 'working' // you answered
         await cameBack($)
       }
-    } else if (isIdle && hasNews) await planCall($, CALL_DONE_MS)
+    } else if (isIdle && hasNews) await planCall($)
     return next(e)
   })
 
@@ -495,10 +499,11 @@ export const register: Register = (on, options) => {
     const now = await $.clock.now()
     lastTurnEndedAt = now
 
-    work.status = e.reason === 'answer' ? 'done' : 'stopped'
+    work.status = e.reason !== 'answer' ? 'stopped' : isQuestion(e.answer) ? 'question' : 'done'
+    const moment = work.status === 'question' ? 'question' : e.durationMs > LONG_TURN_MS ? 'longDone' : 'done'
     await savePlace($)
     hasNews = !e.isAborted // you stopped it yourself, so you are here
-    if (isIdle && hasNews) await planCall($, CALL_DONE_MS)
+    if (isIdle && hasNews) await planCall($)
 
     if (bets) {
       const lines: string[] = []
@@ -521,13 +526,13 @@ export const register: Register = (on, options) => {
 
     // It took long, or you are in another window: say where you were, and what the cat thinks of it.
     if (work.asked && (leftAt || e.durationMs > LONG_TURN_MS)) {
-      await showRecap($, 'angry', '', pickLine(attitude, e.durationMs > LONG_TURN_MS ? 'longDone' : 'done'))
+      await showRecap($, 'angry', '', pickLine(attitude, moment))
       return next(e)
     }
 
     // A smart line (or a bet result) just appeared: keep it on screen so you can read it.
     if (now - smartShownAt < SMART_READ_MS) return next(e)
-    await say($, attitude, 'smug', 'done')
+    await say($, attitude, 'smug', moment)
     return next(e)
   })
 
@@ -537,7 +542,7 @@ export const register: Register = (on, options) => {
     const question = e.args.trim()
     if (!question) {
       await update($, cat, () => ({ mood: 'smug', line: 'Lost? Type /hiss where. Or ask me: /hiss what did Claude just do?' }))
-      return { text: 'Try: /hiss where  or  /hiss what did Claude just change?  or  /hiss learn  or  /hiss week', isTextDisplayOnly: true as const }
+      return { text: 'Try: /hiss where  or  /hiss what did Claude just change?  or  /hiss learn  or  /hiss week  or  /hiss test', isTextDisplayOnly: true as const }
     }
 
     // Where was I? Your last task and one next step. No AI needed.
@@ -558,6 +563,17 @@ export const register: Register = (on, options) => {
       useProject(null)
       await showLine($, 'sleepy', 'Project? What project?')
       return { text: 'Hiss forgot this project.', isTextDisplayOnly: true as const }
+    }
+
+    // Try the notification now, without waiting for Claude.
+    if (/^test$/i.test(question)) {
+      const { isSent, why } = canCall
+        ? await callPerson($, 'This is a test. Now I can find you everywhere.')
+        : { isSent: false, why: '"Call me back" is off in the settings.' }
+      const answer = isSent ? "I sent you a notification. You don't see it? Check your computer's notification settings." : `I can't send notifications here. ${why}`
+      await showLine($, isSent ? 'smug' : 'sleepy', answer)
+      holdLine(await $.clock.now())
+      return { text: answer, isTextDisplayOnly: true as const }
     }
 
     // Learn this project: read a few basic files and write lines about it.

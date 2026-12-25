@@ -14,7 +14,7 @@ Made for developers who lose focus easily, with or without ADHD. It's a small he
 
 ## How it brings you back
 
-- 🔔 **It calls you once.** Claude is done or needs an answer, and you are in another window? You get one notification, not ten. If the window is in front but you do nothing, it waits a few minutes first.
+- 🔔 **It calls you once.** Claude is done or needs an answer, and you are in another window? You get one notification, not ten. If Hiss can't see that you left (like in the desktop app), it calls after 30 seconds when Claude needs your answer, and after 2 minutes when Claude is done.
 - 📍 **It keeps your place.** When you come back, you see what you asked, what changed, and one small next step:
   > You asked: "fix the login bug". Claude changed login.ts and auth.ts. Next: read login.ts.
 - 🌅 **It still knows tomorrow.** Open the project again and it starts with your last task.
@@ -76,21 +76,17 @@ In Claude Code, type:
 
 Press `y` to add the marketplace, then pick where to install it. That's it. The cat shows up above your prompt.
 
-**Desktop app (Mac or Windows):** Hiss works in the **Code** tab, not in the normal chat.
-
-1. Open a local session in the **Code** tab.
-2. Click **+** next to the prompt box, then **Plugins** (or **Add plugins**).
-3. Add the marketplace `saragholizadeh/hiss`, then add **hiss**.
-
-You can't find the marketplace button? If you have Claude Code in your terminal, run this. The desktop app uses the same settings:
+**Desktop app (Mac or Windows):** Hiss works in the **Code** tab, not in the normal chat. The app uses the same settings as your terminal, so install it there:
 
 ```
 claude plugin install hiss --marketplace saragholizadeh/hiss
 ```
 
-Plugins don't work in cloud or WSL sessions.
+Then close the app completely, open it again, and start a new local session. No `claude` command yet? [Install Claude Code](https://code.claude.com/docs/en/setup) first. Plugins don't work in cloud or WSL sessions.
 
-**Notifications** work in iTerm2, kitty and Ghostty, and on Linux with `notify-send`. In other places you may not get the call, but the reminder above your prompt still works.
+**Update:** run `claude plugin update hiss@hiss` in your terminal, then start a new session.
+
+**Notifications** work in iTerm2, kitty and Ghostty, on Linux with `notify-send`, and on Windows (new: they come from "Windows PowerShell"). Type `/hiss test` to try it. In other places you may not get the call, but the reminder above your prompt still works.
 
 ## Settings
 

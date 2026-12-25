@@ -4,7 +4,7 @@ import type { On } from 'claude-code'
 import { expect, mock, test, type Engine } from 'claude-code/testing'
 
 import { banks } from './lines'
-import { recapText, savedWork, shortAsk } from './recap'
+import { isQuestion, recapText, savedWork, shortAsk } from './recap'
 import { cleanLine } from './smart'
 
 const START = Date.UTC(2026, 11, 28, 9)
@@ -12,7 +12,7 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 
 // A pretend computer: a clock, a store, a window that can be in front or in the back, and notifications.
-function computer(on: On, options: { notify?: 'sent' | 'no-channel' | 'disabled'; saved?: Record<string, unknown>; surfaces?: ('terminal' | 'desktop')[] } = {}) {
+function computer(on: On, options: { notify?: 'sent' | 'no-channel' | 'no-surface' | 'disabled'; platform?: string; programError?: string; saved?: Record<string, unknown>; surfaces?: ('terminal' | 'desktop')[] } = {}) {
   const pc = {
     clock: mock.clock(on, { now: START }),
     focus: 'focused',
@@ -32,7 +32,7 @@ function computer(on: On, options: { notify?: 'sent' | 'no-channel' | 'disabled'
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.surfaces', () => ({ value: options.surfaces ?? ['terminal'] }))
   on('session.redact', (_, e) => ({ value: e.text.replace(/sk-\w+/g, '[hidden]') }))
-  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('session.info', () => ({ value: { platform: options.platform ?? 'linux' } as never }))
   on('session.state', (_, e) => ({ status: e.status }))
   on('command.register', () => ({ value: { command: 'hiss' } }))
   on('state.get', { plugin: 'engine', key: 'focus' }, () => ({ value: { value: pc.focus as 'focused', version: 1 } }))
@@ -41,13 +41,13 @@ function computer(on: On, options: { notify?: 'sent' | 'no-channel' | 'disabled'
   on('tool.call', () => (pc.isToolOk ? { result: {} } : { result: {}, isError: true }) as never)
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('ui.notify', (_, e) => {
-    if (options.notify === 'no-channel' || options.notify === 'disabled') return { value: { isSent: false, reason: options.notify } }
+    if (options.notify && options.notify !== 'sent') return { value: { isSent: false, reason: options.notify } }
     pc.notes.push(e.text)
     return { value: { isSent: true, channel: 'kitty' } }
   })
   on('process.run', (_, e) => {
     pc.programs.push([...e.argv])
-    return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: options.programError ? 1 : 0, stdout: '', stderr: options.programError ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('model.complete', () => {
     pc.aiCalls += 1
@@ -64,8 +64,8 @@ const ask = ($: Engine, text: string, kind: 'composer' | 'task-notification' | '
 const edit = ($: Engine, file: string) =>
   $.tool.call({ tool: 'Edit', file_path: `/shop/src/${file}`, old_string: 'a', new_string: 'b' })
 
-async function finish($: Engine, durationMs = 5 * SECOND, agentId?: string) {
-  await $.turn.complete({ answer: 'ok', durationMs, isAborted: false, turnId: 't', reason: 'answer', ...(agentId ? { agentId } : {}) })
+async function finish($: Engine, durationMs = 5 * SECOND, agentId?: string, answer = 'ok') {
+  await $.turn.complete({ answer, durationMs, isAborted: false, turnId: 't', reason: 'answer', ...(agentId ? { agentId } : {}) })
   if (!agentId) await $.session.state({ status: 'idle' })
 }
 
@@ -147,19 +147,61 @@ test('other window: one call, no private text in it, and a reminder when you are
   expect(pc.notes.length).toBe(2)
 })
 
-test('window in front: it waits 3 minutes, and typing means you are here', async ($, on) => {
+test('Claude is done and the window is in front: it calls after 2 minutes, and typing means you are here', async ($, on) => {
   const pc = computer(on)
   await open($)
   await ask($, 'fix the footer')
   await finish($)
-
-  await pc.clock.advance(2 * MINUTE)
+  await pc.clock.advance(110 * SECOND)
   expect(pc.notes).toEqual([])
+  await pc.clock.advance(15 * SECOND)
+  expect(pc.notes.length).toBe(1)
+  expect(pc.notes[0]).toMatch(/^Claude is done\. \w/)
+
+  await ask($, 'now the header')
+  await finish($)
+  await pc.clock.advance(MINUTE)
   pc.draft = 'and now'
   await pc.clock.advance(2 * MINUTE)
-  expect(pc.notes).toEqual([]) // you typed: no call
-  await pc.clock.advance(3 * MINUTE)
-  expect(pc.notes.length).toBe(1) // nothing new for 3 minutes: you drifted off
+  expect(pc.notes.length).toBe(1) // you typed: no new call
+  await pc.clock.advance(70 * SECOND)
+  expect(pc.notes.length).toBe(2) // nothing new for 2 minutes: you drifted off
+})
+
+test('everything Claude needs from you: it calls after 30 seconds', async ($, on) => {
+  const pc = computer(on)
+  await open($)
+  await ask($, 'fix the footer')
+  const inputs = ['permission prompt', 'input needed', 'sandbox request', 'goal proposal', 'worker request'] as const
+  for (const [i, waitingFor] of inputs.entries()) {
+    await $.session.state({ status: 'busy' }) // you answered the last one
+    await $.session.state({ status: 'waiting', waitingFor })
+    await pc.clock.advance(25 * SECOND)
+    if (pc.notes.length !== i) throw new Error(`too early: ${waitingFor}`)
+    await pc.clock.advance(10 * SECOND)
+    if (pc.notes.length !== i + 1) throw new Error(`no call: ${waitingFor}`)
+    expect(pc.notes[i]).toMatch(/^Claude needs your answer\. \w/)
+  }
+})
+
+test('a question in normal text: it calls after 30 seconds and says that Claude needs you', async ($, on) => {
+  const pc = computer(on)
+  await open($)
+  await ask($, 'fix the footer')
+  await finish($, 5 * SECOND, undefined, 'Which color do you want?\n- red\n- blue')
+  const shown = (await bubble($)).replace(/\s+/g, ' ')
+  expect(banks.sassy.question.some(joke => shown.includes(joke))).toBe(true)
+  await pc.clock.advance(35 * SECOND)
+  expect(pc.notes.length).toBe(1)
+  expect(pc.notes[0]).toMatch(/^Claude needs your answer\. \w/)
+  expect(await bubble($)).toContain('Claude asked you something. Next: answer it.')
+})
+
+test('the cat knows a question from a normal answer', () => {
+  const yes = ['Which one?', 'Which one?\n- red\n- blue', 'Pick one?\n\n1. red\n2. blue', '**Want me to push it?**', 'Two things:\n- Red?\n- Big?', 'کدوم؟']
+  const no = ['', 'Done.', 'Why did it fail? Because of a typo.', 'I changed:\n- login.ts\n- auth.ts']
+  expect(yes.filter(text => !isQuestion(text))).toEqual([])
+  expect(no.filter(text => isQuestion(text))).toEqual([])
 })
 
 test('a short look at another window shows no reminder', async ($, on) => {
@@ -172,7 +214,7 @@ test('a short look at another window shows no reminder', async ($, on) => {
   expect(await bubble($)).not.toContain('You asked')
 })
 
-test('Claude needs an answer: it calls after 1 minute, and your answer stops the call', async ($, on) => {
+test('Claude needs an answer: it calls after 30 seconds, and your answer stops the call', async ($, on) => {
   const pc = computer(on)
   await open($)
   await ask($, 'fix the footer')
@@ -192,7 +234,7 @@ test('Claude needs an answer: it calls after 1 minute, and your answer stops the
 
   await $.session.state({ status: 'busy' })
   await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
-  await pc.clock.advance(70 * SECOND)
+  await pc.clock.advance(35 * SECOND)
   expect(pc.notes[0]).toMatch(/^Claude needs your answer\. \w/)
   expect(await bubble($)).toContain('Claude needs your answer now.')
 })
@@ -216,6 +258,28 @@ test('a terminal without notifications uses the Linux desktop', async ($, on) =>
   expect(pc.programs.length).toBe(1)
   expect(pc.programs[0]?.slice(0, 3)).toEqual(['notify-send', '--app-name=Hiss', 'Hiss'])
   expect(pc.programs[0]?.[3]).toContain('Claude is done.')
+})
+
+test('Windows app: it uses a Windows notification, without private text', async ($, on) => {
+  const pc = computer(on, { notify: 'no-surface', platform: 'windows', surfaces: ['desktop'] })
+  await open($)
+  await ask($, 'fix the secret client bug')
+  await finish($)
+  await pc.clock.advance(125 * SECOND)
+  expect(pc.programs.length).toBe(1)
+  expect(pc.programs[0]?.[0]).toBe('powershell')
+  const script = pc.programs[0]?.at(-1) ?? ''
+  expect(script).toContain('<text>Hiss</text><text>Claude is done.')
+  expect(script).not.toContain('secret client')
+  expect(script).not.toContain('"') // a " could end the command too early
+})
+
+test('/hiss test sends a notification now, or says why it can not', async ($, on) => {
+  const pc = computer(on, { notify: 'no-surface', platform: 'windows', programError: 'Access is denied' })
+  await open($)
+  const run = await $.command.run({ command: 'hiss', args: 'test', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
+  expect(pc.programs.length).toBe(1)
+  expect(run.text).toContain('Access is denied')
 })
 
 test('notifications turned off in Claude Code are respected', async ($, on) => {

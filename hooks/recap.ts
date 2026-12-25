@@ -5,7 +5,7 @@ export type Work = {
   asked: string // your last real message, shortened
   files: string[] // files Claude changed for it
   tests?: 'pass' | 'fail' // the last test run, if Claude changed nothing after it
-  status: 'working' | 'waiting' | 'done' | 'stopped'
+  status: 'working' | 'waiting' | 'question' | 'done' | 'stopped'
 }
 
 export const emptyWork = (): Work => ({ asked: '', files: [], status: 'done' })
@@ -33,11 +33,22 @@ function fileList(files: string[]): string {
 // One small next step. Starting again is the hard part, so the cat picks it for you.
 function nextStep(work: Work): string {
   if (work.status === 'waiting') return 'Claude needs your answer now.'
+  if (work.status === 'question') return 'Claude asked you something. Next: answer it.'
   if (work.status === 'working') return 'Claude is still working.'
   if (work.status === 'stopped') return 'It stopped early. Next: tell Claude how to go on.'
   if (work.tests === 'fail') return 'Next: ask Claude why the tests fail.'
   if (work.files[0]) return `Next: read ${shortName(work.files[0])}.`
   return "Next: read Claude's answer."
+}
+
+// Does Claude's last message end with a question for you? "Which one?" + a list of choices counts too.
+export function isQuestion(answer: string): boolean {
+  const lines = answer.split('\n').map(line => line.trim()).filter(Boolean)
+  for (const line of lines.reverse()) {
+    if (/[?؟？][*_)"'`\]]*$/.test(line)) return true
+    if (!/^([-*•]|\w{1,2}[.)])\s/.test(line)) return false // not a choice under the question
+  }
+  return false
 }
 
 // "You asked: ... Claude changed ... Next: ..."
@@ -57,6 +68,6 @@ export function savedWork(value: unknown, now: number): Work | null {
   const v = value as (Partial<Work> & { at?: number }) | undefined
   if (!v?.asked || !Array.isArray(v.files) || now - Number(v.at ?? 0) > MAX_AGE_MS) return null
   // Claude can't still be working on it: that session is over.
-  const status = v.status === 'done' ? 'done' : 'stopped'
+  const status = v.status === 'done' || v.status === 'question' ? v.status : 'stopped'
   return { asked: v.asked, files: v.files, tests: v.tests, status }
 }

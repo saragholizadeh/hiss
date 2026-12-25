@@ -26,6 +26,8 @@ export type Moment =
   | 'back' | 'lost'
   // The joke in a notification, after "Claude is done." or "Claude needs your answer."
   | 'callDone' | 'callAnswer'
+  // Claude finished with a question for you.
+  | 'question'
   // Commands and results that deserve their own joke.
   | 'commit' | 'push' | 'pushFriday' | 'install' | 'remove' | 'testsPass' | 'testsFail'
 
@@ -66,6 +68,7 @@ const chill: Bank = {
   lost: ["No problem, I kept your place."],
   callDone: ["I kept your place."],
   callAnswer: ["It waits for you."],
+  question: ["Claude has a question for you. Take your time.", "Your turn. Claude wants to know what you think."],
   commit: ["A commit. Nice, a safe point to come back to."],
   push: ["Pushing. Your work is on its way."],
   pushFriday: ["A Friday push. Check it once more before the weekend."],
@@ -135,6 +138,12 @@ const sassy: Bank = {
   ],
   callDone: ["Come back before it asks for your salary.", "It worked. You didn't.", "Your code changed while you were gone. Sleep well."],
   callAnswer: ["It's alone in there with your code.", "Hurry, it's starting to make its own decisions."],
+  question: [
+    "Claude asked you a question. An AI wants your opinion. Frame this moment.",
+    "A question for you. Quick, act like you read the code.",
+    "Claude doesn't know, so it asks you. This can't end well.",
+    "Your turn. Answer before it starts to guess. You've seen its guesses.",
+  ],
   commit: [
     "A commit. Now there's proof.",
     "Git never forgets. Your colleagues won't either.",
@@ -210,6 +219,12 @@ const savage: Bank = {
   ],
   callDone: ["One of you two is still working. Guess who.", "It didn't need you. Come back and pretend."],
   callAnswer: ["Click yes, like you always do.", "It needs a human. You were the only one left."],
+  question: [
+    "Claude asked for a human. It got you.",
+    "It wants you to decide something. You pay it so you don't have to.",
+    "A question. Just say yes without reading it. That's your whole process.",
+    "It needs your opinion. Let's all pretend you have one.",
+  ],
   commit: ["Evidence saved, with your name and the time.", "Another commit your future self will curse you for."],
   push: ["Pushing. Update your CV, just in case.", "You push, we pray. And I don't even believe in you."],
   pushFriday: ["Friday push. Your weekend died at this exact second.", "Friday. Some people just want to watch prod burn."],
